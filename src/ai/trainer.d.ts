@@ -154,6 +154,7 @@ export declare class Trainer {
     traitCrossTotal: number;
   };
   traitChampions: TraitChampions;
+  champion: NeuralNet | null;
   maze: MazeData;
   matches: MatchState[];
   agents: Agent[];
