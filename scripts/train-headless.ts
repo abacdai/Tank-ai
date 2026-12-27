@@ -248,7 +248,7 @@ function main() {
       generation: completed,
       stage: trainer.stage,
       level: trainer.level,
-      episodes: (trainer as unknown as { episodes?: number }).episodes ?? 0,
+      episodes: trainer.episodes,
       lastBest: round(trainer.lastBest, 1),
       lastAvg: round(trainer.lastAvg, 1),
       killRate: round(metrics.killRate, 3),

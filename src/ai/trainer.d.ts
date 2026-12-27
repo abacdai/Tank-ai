@@ -35,6 +35,7 @@ export interface AgentStats {
   placementMatches: number;
   stillTicks: number;
   orbitTicks: number;
+  passiveTicks: number;
   nearEnemyNoFireTicks: number;
   spamFlips: number;
   basicsTrials: number;
@@ -130,6 +131,11 @@ export declare class Trainer {
     initialAbilities?: AIAbilityProfile | null;
     initialTraitChampions?: TraitChampions | null;
     onSave?: ((payload: TrainerSavePayload) => void) | null;
+    patchV2?: boolean;
+    episodes?: number;
+    hybridAssist?: boolean;
+    hybridMode?: string;
+    netV2?: boolean;
   });
   popSize: number;
   fps: number;
@@ -138,6 +144,12 @@ export declare class Trainer {
   episode: number;
   tick: number;
   level: number;
+  patchV2: boolean;
+  episodes: number;
+  hybridAssist: boolean;
+  hybridMode: string;
+  netV2: boolean;
+  hof: NeuralNet[];
   readonly stage: TrainerStage;
   readonly stageEpisodeTicks: number;
   lastBest: number;

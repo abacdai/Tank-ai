@@ -44,6 +44,7 @@ interface Stats {
   generation: number;
   level: number;
   episode: number;
+  episodes: number;
   tick: number;
   maxTicks: number;
   alive: number;
@@ -198,6 +199,7 @@ export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProp
           generation: trainer.generation,
           level: trainer.level,
           episode: trainer.episode + 1,
+          episodes: trainer.episodes,
           tick: trainer.tick,
           maxTicks: trainer.stageEpisodeTicks,
           alive: trainer.aliveCount,
@@ -321,7 +323,7 @@ export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProp
               {initialProfile.name}
             </span>
             <span className="font-mono-tabular text-[11px] font-bold text-[#6B7280]">
-              {LEVEL_NAMES[stats?.level ?? 0] ?? 'Chiến trường'} · Gen {stats?.generation ?? 1} · Ep {stats?.episode ?? 1}/{EPISODES} · {stats?.tick ?? 0}/{stats?.maxTicks ?? 360}
+              {LEVEL_NAMES[stats?.level ?? 0] ?? 'Chiến trường'} · Gen {stats?.generation ?? 1} · Ep {stats?.episode ?? 1}/{stats?.episodes ?? EPISODES} · {stats?.tick ?? 0}/{stats?.maxTicks ?? 360}
               {(stats?.level ?? 0) === 2 ? ` · Sống ${stats?.alive ?? 0}/${stats?.totalPop ?? 0}` : ` · Đạt ${Math.round((stats?.passRate ?? 0) * 100)}%`}
             </span>
           </div>

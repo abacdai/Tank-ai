@@ -32,10 +32,42 @@ import {
   tryFire,
 } from '../game/engine.ts';
 import { DECISION_TICKS, NeuralNet, SIZES, decide, instinctBrain, loadBest, observe, saveBest } from './brain.js';
+import {
+  COMBAT_ALIVE_COST,
+  COMBAT_SCENARIO_POOL,
+  DEFAULT_EPISODES,
+  DEFAULT_HYBRID_ASSIST,
+  DEFAULT_HYBRID_MODE,
+  DEFAULT_NET_V2,
+  DEFAULT_PATCH_V2,
+  HARD_OPPONENTS_PER_MATCH,
+  HOF_SIZE,
+  KILL_DIST_FACTOR_MAX,
+  KILL_DIST_FACTOR_MIN,
+  LEGACY_COMBAT_ALIVE_COST,
+  LEGACY_EPISODES,
+  LEGACY_KILL_DIST_FACTOR_MIN,
+  PASSIVE_AIM_ERR,
+  PASSIVE_CLOSE_MIN,
+  PASSIVE_GRACE_TICKS,
+  PASSIVE_MAX_NEW_CELLS,
+  PASSIVE_PENALTY,
+  PASSIVE_WINDOW,
+  SHAPING_AIMED_CAP,
+  SHAPING_AIMED_PER_TICK,
+  SHAPING_CHASE_CAP,
+  SHAPING_CHASE_MAX_PER_SAMPLE,
+  SHAPING_CHASE_RATE,
+  SHAPING_DODGE_BONUS,
+  SHAPING_DODGE_CAP,
+  SHAPING_SHOT_BONUS,
+  SHAPING_SHOT_CAP,
+  resolveEpisodes,
+} from './config.ts';
 
 export const POP_SIZE = 128;
 export const GROUP_SIZE = 8;
-export const EPISODES = 3;
+export const EPISODES = DEFAULT_EPISODES; // 5 khi PATCH_V2 bật; legacy dùng LEGACY_EPISODES = 3 qua Trainer.episodes
 export const EPISODE_TICKS = 900; // 15 giây mô phỏng (chiến trường Battle Royale)
 const BASICS_TRIAL_TICKS = 720; // trần an toàn 12 giây / lượt thử cơ bản
 export const BASICS_TRIALS_PER_GENOME = 6; // mỗi genome chạy 6 bản sao thử màn ngẫu nhiên ở mỗi episode
@@ -74,7 +106,9 @@ const TRAIT_CROSS_RATIO = 0.19; // ~24/128 con lai định hướng
 // ── Hồ sơ năng lực & cân bằng combat ──
 const ACCURACY_FULL_DIST = 400; // trúng ở khoảng cách >= 400px được điểm tối đa
 const SURVIVAL_MAX_SKILLS = GROUP_SIZE - 1;
-const COMBAT_ALIVE_COST = 0.1; // -0.1/tick cho xe còn sống
+// COMBAT_ALIVE_COST / KILL_DIST_FACTOR_MIN / KILL_DIST_FACTOR_MAX: import từ config.ts
+// (PATCH_V2: 0.35 và 0.75..1.2; legacy: LEGACY_COMBAT_ALIVE_COST / LEGACY_KILL_DIST_FACTOR_MIN)
+const COMBAT_HARD_REAL_SLOTS = GROUP_SIZE - HARD_OPPONENTS_PER_MATCH; // 6 real + 2 hard bot / trận
 const COMBAT_ORBIT_WINDOW = 90; // cửa sổ 1.5 giây
 const COMBAT_ORBIT_TURN_MIN = Math.PI * 1.5;
 const COMBAT_ORBIT_NET_MAX = 60; // px, tổng dịch chuyển ròng nhỏ
@@ -84,8 +118,6 @@ const COMBAT_ORBIT_PENALTY = 1.0; // -1.0/tick khi xác nhận lòng vòng
 const COMBAT_EARLY_WIN_BONUS = 300;
 const KILL_DIST_MIN = 80;
 const KILL_DIST_MAX = 320;
-const KILL_DIST_FACTOR_MIN = 0.2;
-const KILL_DIST_FACTOR_MAX = 1.2;
 const INTEL_SAMPLE_TICKS = 30;
 const NEAR_ENEMY_PASSIVE_DIST = 160;
 const LAZY_STILL_STEP = 0.6;
@@ -156,6 +188,7 @@ function createAgentStats() {
     placementMatches: 0,
     stillTicks: 0,
     orbitTicks: 0,
+    passiveTicks: 0,
     nearEnemyNoFireTicks: 0,
     spamFlips: 0,
     // Số lượt thử / lượt trúng basics (dùng cho điều kiện đạt chuẩn giai đoạn Cơ bản)
@@ -221,6 +254,22 @@ function makeAgent(id, brain, isFiller = false) {
     orbitHistory: [],
     orbitStreak: 0,
     lastDamageTick: -99999,
+    // PATCH_V2: phát hiện thụ động (cửa sổ 300 tick, ring buffer tái sử dụng)
+    patchV2: false,
+    episodes: LEGACY_EPISODES,
+    hybridAssist: false,
+    hybridMode: 'off',
+    passiveDists: new Float32Array(PASSIVE_WINDOW),
+    passiveNewCells: new Uint8Array(PASSIVE_WINDOW),
+    passiveHead: 0,
+    passiveCount: 0,
+    passiveCellCount: 0,
+    passiveStreak: 0,
+    matchPassiveTicks: 0,
+    lastAimedShotTick: -99999,
+    enteredNewCell: false,
+    // PATCH_V2: thưởng shaping có trần theo từng trận
+    shaping: { aimed: 0, chase: 0, dodge: 0, shot: 0 },
     // basics trial
     noFireStreak: 0,
     trialFlushed: false,
@@ -229,16 +278,24 @@ function makeAgent(id, brain, isFiller = false) {
   };
 }
 
+/** Số episode thực tế của 1 agent (PATCH_V2: 5; legacy: 3; có thể override). */
+function episodesOf(a) {
+  const n = a?.episodes;
+  if (typeof n === 'number' && Number.isFinite(n) && n > 0) return n;
+  return a?.patchV2 === true ? EPISODES : LEGACY_EPISODES;
+}
+
 /** Điểm tổng hợp 3 nguyên tắc (0..1) dùng cho chọn lọc, báo cáo. */
 export function scorePrinciples(a) {
   const s = a.stats;
   const ticks = Math.max(1, s.aliveTicks);
+  const episodes = episodesOf(a);
 
   // Nguyên tắc 1 (basics mới): xe đứng yên, học tính đường đạn & bắn trúng bia.
   const trialHitRate =
     s.basicsTrials > 0
       ? s.basicsTrialHits / s.basicsTrials
-      : Math.min(1, (s.targetsHit + s.hitsLanded) / Math.max(1, EPISODES));
+      : Math.min(1, (s.targetsHit + s.hitsLanded) / Math.max(1, episodes));
   // Tỉ lệ trúng thô (không dùng shotScoreSum của hồ sơ Chính xác để giữ chỉ số hiển thị tách khỏi chọn lọc)
   const hitRate =
     s.shotsFired > 0 ? Math.min(1, (s.targetsHit + s.hitsLanded) / s.shotsFired) : 0;
@@ -248,9 +305,9 @@ export function scorePrinciples(a) {
   const spinRatio = Math.min(1, s.spinTicks / ticks);
   const bumpRatio = Math.min(1, (s.wallBumps / ticks) * 5);
   const stuckRatio = Math.min(1, (s.stuckTicks / ticks) * 2.5);
-  const exploreScore = Math.min(1, s.cellsVisited / (EPISODES * 6));
-  const progressScore = Math.min(1, s.pathProgress / Math.max(1, EPISODES * 5));
-  const goalScore = Math.min(1, s.goalsReached / EPISODES);
+  const exploreScore = Math.min(1, s.cellsVisited / (episodes * 6));
+  const progressScore = Math.min(1, s.pathProgress / Math.max(1, episodes * 5));
+  const goalScore = Math.min(1, s.goalsReached / episodes);
   const escapeScore = Math.min(1, s.escapes * 0.35);
   const navigation = Math.max(
     0,
@@ -303,7 +360,12 @@ function computeLazyScore(a, level) {
   if (level === 1) {
     return clamp100((still * 0.4 + corner * 0.45 + spam * 0.15) * 100);
   }
-  const passiveNear = clamp01((s.nearEnemyNoFireTicks / ticks) * 2);
+  const nearNoFire = clamp01((s.nearEnemyNoFireTicks / ticks) * 2);
+  // PATCH_V2: gộp passiveTicks vào chỉ báo Lười (chỉ hiển thị, không tham gia fitness/chọn giống)
+  const passiveNear =
+    a.patchV2 === true
+      ? Math.max(nearNoFire, clamp01(((s.passiveTicks ?? 0) / ticks) * 2))
+      : nearNoFire;
   const orbit = clamp01((s.orbitTicks / ticks) * 2);
   return clamp100(
     (still * 0.2 + corner * 0.25 + passiveNear * 0.2 + orbit * 0.25 + spam * 0.1) * 100
@@ -351,10 +413,11 @@ export function computeAbilityProfile(agents, level = 2) {
   }
 
   const n = list.length;
+  const avgEpisodes = list.reduce((sum, a) => sum + episodesOf(a), 0) / n;
   const intelligence = totalIntelMove > 0 ? clamp100((totalIntelGain / totalIntelMove) * 100) : 0;
   const accuracy = totalShots > 0 ? clamp100((totalShotScore / totalShots) * 100) : 0;
   const survival = totalPlacementMatches > 0 ? clamp100(totalPlacementSum / totalPlacementMatches) : 0;
-  const kills = level >= 2 ? clamp100((totalKills / Math.max(1, n * EPISODES * SURVIVAL_MAX_SKILLS)) * 100) : 0;
+  const kills = level >= 2 ? clamp100((totalKills / Math.max(1, n * avgEpisodes * SURVIVAL_MAX_SKILLS)) * 100) : 0;
   const evasion =
     totalThreats > 0
       ? clamp100((Math.max(0, totalThreats - totalNearHits) / totalThreats) * 100)
@@ -370,7 +433,7 @@ function isMobileFighter(a) {
   const ticks = Math.max(1, s.aliveTicks);
   return (
     s.maxDistFromSpawn >= 70 &&
-    s.cellsVisited >= EPISODES * 2 &&
+    s.cellsVisited >= episodesOf(a) * 2 &&
     s.stuckTicks / ticks < 0.5 &&
     s.spinTicks / ticks < 0.55
   );
@@ -407,7 +470,10 @@ function passedNavigation(a) {
 export const TRAIT_BOARDS = {
   aggression: (a) => (isMobileFighter(a) ? a.stats.shotsFired / Math.max(1, a.stats.aliveTicks) : -1),
   caution: (a) => (isMobileFighter(a) ? -(a.stats.shotsFired / Math.max(1, a.stats.aliveTicks)) : -999),
-  survival: (a) => (isMobileFighter(a) ? a.stats.aliveTicks / (EPISODES * EPISODE_TICKS) : 0),
+  survival: (a) => {
+    if (a.patchV2 === true && a.kills === 0) return 0;
+    return isMobileFighter(a) ? a.stats.aliveTicks / (episodesOf(a) * EPISODE_TICKS) : 0;
+  },
   accuracy: (a) =>
     isMobileFighter(a) && a.stats.shotsFired >= 3 ? a.stats.hitsLanded / a.stats.shotsFired : 0,
   aim_control: (a) => scorePrinciples(a).basics,
@@ -961,6 +1027,39 @@ export function validateTournament(candidates) {
   return { winnerIdx: bestIdx, wins: Array.from(wins), maxPossible: (n - 1) * 2 };
 }
 
+/* ───────────── PATCH_V2: scenario combat cố định (maze + 8 spawn) xoay vòng ───────────── */
+
+function makeLocalRng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+const combatScenarioCache = new Array(COMBAT_SCENARIO_POOL).fill(null);
+
+/** Bản đồ + GROUP_SIZE điểm spawn cố định theo slot (tạo bằng RNG riêng, không đụng Math.random toàn cục). */
+function getCombatScenario(index) {
+  const slot = ((index % COMBAT_SCENARIO_POOL) + COMBAT_SCENARIO_POOL) % COMBAT_SCENARIO_POOL;
+  const cached = combatScenarioCache[slot];
+  if (cached) return cached;
+  const rng = makeLocalRng((0x9e3779b1 ^ Math.imul(slot + 1, 0x85ebca6b)) >>> 0);
+  const originalRandom = Math.random;
+  Math.random = rng;
+  try {
+    const maze = generateMaze();
+    const spawns = pickSpawnPositions(maze, GROUP_SIZE);
+    const scenario = { maze, spawns };
+    combatScenarioCache[slot] = scenario;
+    return scenario;
+  } finally {
+    Math.random = originalRandom;
+  }
+}
+
 export class Trainer {
   constructor({
     popSize = POP_SIZE,
@@ -974,6 +1073,11 @@ export class Trainer {
     initialAbilities = null,
     initialTraitChampions = null,
     onSave = null,
+    patchV2 = DEFAULT_PATCH_V2,
+    episodes = undefined,
+    hybridAssist = DEFAULT_HYBRID_ASSIST,
+    hybridMode = DEFAULT_HYBRID_MODE,
+    netV2 = DEFAULT_NET_V2,
   } = {}) {
     this.popSize = popSize;
     this.instinct = instinct;
@@ -984,6 +1088,13 @@ export class Trainer {
     this.fps = 0;
     this.history = [];
     this.inputs = new Float32Array(SIZES[0]);
+    this.patchV2 = Boolean(patchV2);
+    this.episodes = resolveEpisodes(episodes, this.patchV2);
+    this.hybridAssist = Boolean(hybridAssist);
+    this.hybridMode = String(hybridMode || DEFAULT_HYBRID_MODE).toLowerCase();
+    this.netV2 = Boolean(netV2);
+    this.hardInstinct = null;
+    this.hof = [];
     this.initialBrain = initialBrain;
     this.initialGeneration = initialGeneration;
     this.initialLevel = initialLevel;
@@ -1043,6 +1154,8 @@ export class Trainer {
     this.level = savedBrain ? savedLevel : 0;
     this.champion = savedBrain ? savedBrain.clone() : null;
     if (!savedBrain && instinct) this.champion = instinctBrain();
+    this.hof = [];
+    this.rememberChampion();
     this.lastBest = 0;
     this.lastAvg = 0;
     this.lastPassRate = 0;
@@ -1077,9 +1190,54 @@ export class Trainer {
     this.startGeneration(brains);
   }
 
+  /** Ghi lại champion hiện tại vào HOF (tối đa HOF_SIZE bản mới nhất, không trùng). */
+  rememberChampion() {
+    const c = this.champion;
+    if (!c) return;
+    const last = this.hof[this.hof.length - 1];
+    if (last && last.weights.length === c.weights.length) {
+      let same = true;
+      for (let i = 0; i < c.weights.length; i += 1) {
+        if (last.weights[i] !== c.weights[i]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) return;
+    }
+    this.hof.push(c.clone());
+    if (this.hof.length > HOF_SIZE) this.hof.splice(0, this.hof.length - HOF_SIZE);
+  }
+
+  getHardInstinctBrain() {
+    if (!this.hardInstinct) this.hardInstinct = instinctBrain();
+    return this.hardInstinct;
+  }
+
+  /** Chọn brain HOF xoay vòng theo trận (fallback instinct nếu chưa có champion). */
+  getHofBrain(matchIndex) {
+    const list = this.hof;
+    if (!list || !list.length) return this.getHardInstinctBrain();
+    const idx = (((this.generation + matchIndex) % list.length) + list.length) % list.length;
+    return list[idx];
+  }
+
+  prepareAgent(agent) {
+    agent.patchV2 = this.patchV2;
+    agent.episodes = this.episodes;
+    agent.hybridAssist = this.hybridAssist;
+    agent.hybridMode = this.hybridMode;
+    return agent;
+  }
+
+  spawnMatchAgent(id, brain, isFiller = false) {
+    return this.prepareAgent(makeAgent(id, brain, isFiller));
+  }
+
   /** Nhập bộ não từ JSON: đưa vào quần thể và vào thẳng chiến trường. */
   inject(brain) {
     this.champion = brain.clone();
+    this.rememberChampion();
     this.level = 2;
     const brains = this.agents.map((a) => a.brain);
     brains[0] = brain.clone();
@@ -1090,7 +1248,7 @@ export class Trainer {
   }
 
   startGeneration(brains) {
-    this.agents = brains.map((brain, idx) => makeAgent(`ag_${idx}`, brain, false));
+    this.agents = brains.map((brain, idx) => this.prepareAgent(makeAgent(`ag_${idx}`, brain, false)));
     this.episode = 0;
     this.startEpisode();
   }
@@ -1132,6 +1290,17 @@ export class Trainer {
     agent.orbitStreak = 0;
     agent.lastDamageTick = -99999;
     agent.noFireStreak = 0;
+    agent.passiveHead = 0;
+    agent.passiveCount = 0;
+    agent.passiveCellCount = 0;
+    agent.passiveStreak = 0;
+    agent.matchPassiveTicks = 0;
+    agent.lastAimedShotTick = -99999;
+    agent.enteredNewCell = false;
+    agent.shaping.aimed = 0;
+    agent.shaping.chase = 0;
+    agent.shaping.dodge = 0;
+    agent.shaping.shot = 0;
     agent.trialFlushed = false;
     agent.trialHit = false;
   }
@@ -1225,22 +1394,45 @@ export class Trainer {
     } else {
       // ── Giai đoạn 3: CHIẾN TRƯỜNG Battle Royale 8 xe/mê cung (KHÔNG vòng bo) ──
       const shuffled = shuffle([...this.agents]);
-      for (let start = 0; start < shuffled.length; start += GROUP_SIZE) {
-        const group = shuffled.slice(start, start + GROUP_SIZE);
-        while (group.length < GROUP_SIZE) {
+      // PATCH_V2: 6 thực + 2 bot cứng (instinct + HOF champion) mỗi trận; tắt cờ → giữ nguyên 8 thực như cũ.
+      const realPerMatch = this.patchV2 ? COMBAT_HARD_REAL_SLOTS : GROUP_SIZE;
+      const hardPerMatch = this.patchV2 ? HARD_OPPONENTS_PER_MATCH : 0;
+      for (let start = 0; start < shuffled.length; start += realPerMatch) {
+        const matchIndex = matches.length;
+        const group = shuffled.slice(start, start + realPerMatch);
+        while (group.length < realPerMatch) {
           const src = shuffled[Math.floor(Math.random() * shuffled.length)];
-          group.push(makeAgent(`filler_${matches.length}_${group.length}`, src.brain.cloneMutated(0.25, 0.2), true));
+          group.push(
+            this.spawnMatchAgent(`filler_${matchIndex}_${group.length}`, src.brain.cloneMutated(0.25, 0.2), true)
+          );
+        }
+        if (hardPerMatch > 0) {
+          group.push(this.spawnMatchAgent(`hard_instinct_${matchIndex}`, this.getHardInstinctBrain(), true));
+          if (hardPerMatch >= 2) {
+            group.push(this.spawnMatchAgent(`hard_hof_${matchIndex}`, this.getHofBrain(matchIndex), true));
+          }
+          while (group.length < GROUP_SIZE) {
+            group.push(this.spawnMatchAgent(`hard_extra_${matchIndex}_${group.length}`, this.getHardInstinctBrain(), true));
+          }
         }
 
-        const maze = generateMaze();
-        const spawns = pickSpawnPositions(maze, group.length);
+        let maze;
+        let spawns;
+        if (this.patchV2) {
+          const scenario = getCombatScenario(this.generation * 7 + this.episode * 13 + matchIndex);
+          maze = scenario.maze;
+          spawns = scenario.spawns;
+        } else {
+          maze = generateMaze();
+          spawns = pickSpawnPositions(maze, group.length);
+        }
         const tanks = [];
         const agentByTankId = new Map();
 
         group.forEach((agent, slot) => {
           const sp = spawns[slot];
           const color = MATCH_COLORS[slot % MATCH_COLORS.length];
-          const tankId = `m${matches.length}_t${slot}`;
+          const tankId = `m${matchIndex}_t${slot}`;
           const tank = createTank(tankId, sp.x, sp.y, sp.angle, { color });
           this.initAgentForMatch(agent, tank, maze);
           tanks.push(tank);
@@ -1248,7 +1440,7 @@ export class Trainer {
         });
 
         matches.push({
-          id: matches.length,
+          id: matchIndex,
           stage: 'combat',
           maze,
           tanks,
@@ -1268,8 +1460,16 @@ export class Trainer {
   }
 
   get aliveCount() {
+    if (!this.patchV2) {
+      let n = 0;
+      for (const m of this.matches) n += m.aliveCount;
+      return n;
+    }
+    // PATCH_V2: chỉ đếm xe thực (không tính filler/bot cứng) để hiển thị "Sống x/POP_SIZE"
     let n = 0;
-    for (const m of this.matches) n += m.aliveCount;
+    for (const m of this.matches) {
+      for (const a of m.agents) if (!a.isFiller && a.tank.alive) n += 1;
+    }
     return n;
   }
 
@@ -1301,21 +1501,23 @@ export class Trainer {
     resolveShot(agent, bulletId, hit, basicsMode);
   }
 
-  /** Theo dõi BFS tới đích/địch theo từng khoảng 30 tick để đo "Thông minh". */
+  /** Theo dõi BFS tới đích/địch theo từng khoảng 30 tick để đo "Thông minh". Trả về px rút ngắn BFS. */
   samplePathIntelligence(agent, maze, field) {
-    if (this.tick % INTEL_SAMPLE_TICKS !== 0) return;
+    if (this.tick % INTEL_SAMPLE_TICKS !== 0) return 0;
     const tank = agent.tank;
-    if (!tank.alive) return;
+    if (!tank.alive) return 0;
     const ci = cellIndex(maze, tank.x, tank.y);
     const bfs = field[ci];
-    if (bfs < 0) return;
+    if (bfs < 0) return 0;
+    let gain = 0;
     if (agent.intelPrevBfs >= 0) {
-      const gain = Math.max(0, agent.intelPrevBfs - bfs) * CELL;
+      gain = Math.max(0, agent.intelPrevBfs - bfs) * CELL;
       agent.stats.intelGainPx += gain;
       agent.stats.intelMovePx += agent.intelMoveAccum;
     }
     agent.intelPrevBfs = bfs;
     agent.intelMoveAccum = 0;
+    return gain;
   }
 
   /** Cập nhật bộ phát hiện chạy vòng tròn (cửa sổ 90 tick) và phạt nếu kéo dài. */
@@ -1355,6 +1557,76 @@ export class Trainer {
     return orbiting;
   }
 
+  /** Cộng thưởng shaping có trần theo từng trận (chỉ PATCH_V2, bỏ qua filler). */
+  addShaping(agent, key, amount, cap) {
+    if (!this.patchV2 || agent.isFiller) return;
+    const shaping = agent.shaping;
+    const cur = shaping[key];
+    const room = cap - cur;
+    if (room <= 0 || amount <= 0) return;
+    const add = amount < room ? amount : room;
+    shaping[key] = cur + add;
+    agent.fitness += add;
+  }
+
+  /**
+   * PATCH_V2: phát hiện xe thụ động — trong 300 tick qua không trúng đòn, không bắn khi đã ngắm chuẩn
+   * (LOS + aimErr < 0.5), khoảng cách tới địch gần nhất không rút ngắn thêm >= 40px so với đầu cửa sổ,
+   * và chỉ bước vào <= 3 ô mới. Thoả liên tục quá grace 60 tick → -1.5/tick (bỏ qua filler).
+   * Không phạt khi không có địch gần nhất / còn <= 1 xe sống (caller bỏ qua) / filler.
+   */
+  updatePassivityDetector(agent, nearest, aimInfo) {
+    void aimInfo;
+    if (!agent.patchV2) return false;
+    if (!nearest) {
+      agent.passiveStreak = 0;
+      return false;
+    }
+    const isNewCell = agent.enteredNewCell ? 1 : 0;
+    const dists = agent.passiveDists;
+    const newCells = agent.passiveNewCells;
+    if (agent.passiveCount === PASSIVE_WINDOW) {
+      // Hàng đợi đầy: ghi đè mẫu cũ nhất đang ở passiveHead rồi tiến head
+      agent.passiveCellCount -= newCells[agent.passiveHead];
+      dists[agent.passiveHead] = nearest.dist;
+      newCells[agent.passiveHead] = isNewCell;
+      agent.passiveCellCount += isNewCell;
+      agent.passiveHead = (agent.passiveHead + 1) % PASSIVE_WINDOW;
+    } else {
+      const idx = (agent.passiveHead + agent.passiveCount) % PASSIVE_WINDOW;
+      dists[idx] = nearest.dist;
+      newCells[idx] = isNewCell;
+      agent.passiveCount += 1;
+      agent.passiveCellCount += isNewCell;
+    }
+
+    if (agent.passiveCount < PASSIVE_WINDOW) {
+      agent.passiveStreak = 0;
+      return false;
+    }
+
+    const startDist = dists[agent.passiveHead];
+    const noDamage = agent.lastDamageTick < this.tick - PASSIVE_WINDOW;
+    const noAimedShot = agent.lastAimedShotTick < this.tick - PASSIVE_WINDOW;
+    const closeDelta = startDist - nearest.dist;
+    const passive =
+      noDamage &&
+      noAimedShot &&
+      closeDelta < PASSIVE_CLOSE_MIN &&
+      agent.passiveCellCount <= PASSIVE_MAX_NEW_CELLS;
+    if (passive) {
+      agent.passiveStreak += 1;
+      agent.stats.passiveTicks += 1;
+      agent.matchPassiveTicks += 1;
+      if (!agent.isFiller && agent.passiveStreak > PASSIVE_GRACE_TICKS) {
+        agent.fitness -= PASSIVE_PENALTY;
+      }
+    } else {
+      agent.passiveStreak = 0;
+    }
+    return passive;
+  }
+
   /** Đăng ký / gỡ mối đe dọa đạn địch thực sự nhắm vào xe (theo từng chặng nảy). */
   updateAgentThreats(agent, maze, bullets) {
     const tank = agent.tank;
@@ -1368,7 +1640,8 @@ export class Trainer {
     for (const [key, bulletId] of [...agent.activeThreats]) {
       const b = byId.get(bulletId);
       if (!b || `${b.id}:${b.bounces}` !== key || !bulletAimedAtTank(maze, b, tank)) {
-        agent.activeThreats.delete(key);
+        if (this.patchV2) this.resolveThreatsForBullet(agent, bulletId, false);
+        else agent.activeThreats.delete(key);
       }
     }
     for (const b of bullets) {
@@ -1386,11 +1659,15 @@ export class Trainer {
   /** Kết thúc mọi mối đe dọa đang hoạt động của 1 viên đạn; failed = trúng chính xe (không né được). */
   resolveThreatsForBullet(agent, bulletId, failed) {
     if (!agent.activeThreats.size) return;
+    let resolved = false;
     for (const [key, id] of [...agent.activeThreats]) {
       if (id !== bulletId) continue;
       agent.activeThreats.delete(key);
+      resolved = true;
       if (failed) agent.stats.nearHits += 1;
     }
+    // PATCH_V2: né thành công đạn địch thực sự nhắm vào xe (đạn của chính xe không bao giờ vào activeThreats)
+    if (resolved && !failed) this.addShaping(agent, 'dodge', SHAPING_DODGE_BONUS, SHAPING_DODGE_CAP);
   }
 
   /** Cập nhật chống spam W/S (lớp 2) và ra quyết định cho agent. */
@@ -1431,6 +1708,7 @@ export class Trainer {
 
     const ci = cellIndex(maze, tank.x, tank.y);
     const isNewCell = !agent.visitedCells.has(ci);
+    agent.enteredNewCell = isNewCell;
     if (isNewCell) {
       agent.visitedCells.add(ci);
       agent.stats.cellsVisited += 1;
@@ -1693,6 +1971,8 @@ export class Trainer {
       if (agent.matchMaxDistFromSpawn < 65 || agent.matchCellsVisited < 2 || stuckR > 0.45 || spinR > 0.5) {
         return 0; // đứng yên/xoay tại chỗ KHÔNG được nhận điểm xếp hạng hay vô địch
       }
+      // PATCH_V2: thụ động > 50% thời gian sống trong trận → không nhận điểm xếp hạng/vô địch
+      if (this.patchV2 && agent.matchPassiveTicks / t > 0.5) return 0;
       return Math.max(0.25, 1 - stuckR * 0.7 - spinR * 0.5);
     };
     ordered.forEach((agent, rankIdx) => {
@@ -1700,14 +1980,19 @@ export class Trainer {
       const placement = (rankIdx / denom) * 100;
       agent.stats.placementSum += placement;
       agent.stats.placementMatches += 1;
-      agent.fitness += (rankIdx / denom) * 220 * activeFactor(agent);
+      // PATCH_V2: chỉ nhận đủ thưởng xếp hạng khi có >=1 mạng; 0 mạng chỉ còn 25%
+      const rankMult = this.patchV2 && agent.matchKills < 1 ? 0.25 : 1;
+      agent.fitness += (rankIdx / denom) * 220 * activeFactor(agent) * rankMult;
     });
 
     if (survivors.length === 1 && !survivors[0].isFiller && activeFactor(survivors[0]) > 0) {
       survivors[0].wins += 1;
       const earlyRatio = Math.max(0, 1 - this.tick / EPISODE_TICKS);
       const earlyBonus = this.tick < EPISODE_TICKS ? COMBAT_EARLY_WIN_BONUS * earlyRatio : 0;
-      survivors[0].fitness += 400 * activeFactor(survivors[0]) + earlyBonus;
+      // PATCH_V2: 0 mạng vẫn đếm wins (để đo) nhưng không nhận thưởng thắng trận
+      if (!this.patchV2 || survivors[0].matchKills >= 1) {
+        survivors[0].fitness += 400 * activeFactor(survivors[0]) + earlyBonus;
+      }
     }
     void p;
   }
@@ -1718,8 +2003,9 @@ export class Trainer {
     if (match.stage === 'navigation') return this.stepNavigationMatch(match, decideNow);
 
     const { maze, tanks, bullets, agents, agentByTankId } = match;
+    const aliveCost = this.patchV2 ? COMBAT_ALIVE_COST : LEGACY_COMBAT_ALIVE_COST;
 
-    // 1. Quyết định + di chuyển + đo Nguyên tắc 1, 2, 3 + theo dõi hồ sơ năng lực
+    // 1. Quyết định + di chuyển + nhận diện đối thủ + đo Nguyên tắc 1, 2, 3 + theo dõi hồ sơ năng lực
     for (const agent of agents) {
       const tank = agent.tank;
       if (!tank.alive) continue;
@@ -1754,10 +2040,7 @@ export class Trainer {
         agent.fitness -= 0.45;
       }
 
-      // Phạt chạy vòng tròn (cửa sổ 90 tick, ân hạn 30 tick)
-      this.updateOrbitDetector(agent, angleDelta, stepDist);
-
-      // Nhận diện đối thủ gần nhất & theo dõi chất lượng ngắm
+      // Nhận diện đối thủ gần nhất & theo dõi chất lượng ngắm (trước orbit/passivity để dùng chung aimInfo)
       const nearest = nearestEnemy(tank, tanks);
       let aimInfo = null;
       if (nearest) {
@@ -1766,9 +2049,20 @@ export class Trainer {
         agent.stats.turnAlignedSum += Math.cos(aimInfo.aimErr);
         if (aimInfo.los) {
           agent.stats.losTicks += 1;
-          if (aimInfo.aimErr < 0.25) agent.stats.aimTicks += 1;
+          if (aimInfo.aimErr < 0.25) {
+            agent.stats.aimTicks += 1;
+            // PATCH_V2: thưởng giữ ngắm chuẩn +0.05/tick, trần 40/trận
+            this.addShaping(agent, 'aimed', SHAPING_AIMED_PER_TICK, SHAPING_AIMED_CAP);
+          }
         }
       }
+
+      // Phạt chạy vòng tròn (cửa sổ 90 tick, ân hạn 30 tick)
+      this.updateOrbitDetector(agent, angleDelta, stepDist);
+
+      // PATCH_V2: phạt thụ động (cửa sổ 300 tick, ân hạn 60 tick); không xét khi <= 1 xe sống
+      if (match.aliveCount > 1) this.updatePassivityDetector(agent, nearest, aimInfo);
+      else agent.passiveStreak = 0;
 
       // "Thông minh": hiệu quả rút ngắn khoảng cách BFS tới địch gần nhất
       if (this.tick % INTEL_SAMPLE_TICKS === 0) {
@@ -1779,7 +2073,16 @@ export class Trainer {
           }
           const enemyCell = cellIndex(maze, nearest.foe.x, nearest.foe.y);
           const field = distanceField(maze, enemyCell);
-          this.samplePathIntelligence(agent, maze, field);
+          const intelGainPx = this.samplePathIntelligence(agent, maze, field);
+          // PATCH_V2: thưởng bám đuổi BFS khi bị tường che (+min(6, px*0.05), trần 50/trận)
+          if (this.patchV2 && aimInfo && !aimInfo.los && intelGainPx > 0) {
+            this.addShaping(
+              agent,
+              'chase',
+              Math.min(SHAPING_CHASE_MAX_PER_SAMPLE, intelGainPx * SHAPING_CHASE_RATE),
+              SHAPING_CHASE_CAP
+            );
+          }
         } else {
           agent.intelTargetId = null;
           agent.intelPrevBfs = -1;
@@ -1796,6 +2099,10 @@ export class Trainer {
         const bullet = tryFire(tank, bullets, maze);
         if (bullet) {
           registerShot(agent, bullet, nearest ? nearest.dist : 0);
+          // PATCH_V2: ghi nhận phát bắn lúc đã ngắm chuẩn (LOS + aimErr < 0.5)
+          if (this.patchV2 && aimInfo && aimInfo.los && aimInfo.aimErr < PASSIVE_AIM_ERR) {
+            agent.lastAimedShotTick = this.tick;
+          }
           if (aimInfo) {
             const goodDirect = aimInfo.los && aimInfo.aimErr < 0.28;
             const goodLead =
@@ -1806,6 +2113,8 @@ export class Trainer {
             if (goodDirect || goodLead) {
               agent.stats.goodShots += 1;
               if (goodLead) agent.stats.leadShots += 1;
+              // PATCH_V2: thưởng phát bắn có chủ đích +1.5, trần 30/trận
+              this.addShaping(agent, 'shot', SHAPING_SHOT_BONUS, SHAPING_SHOT_CAP);
             } else if (aimInfo.wallAhead < 22 || (!aimInfo.los && aimInfo.aimErr > 0.65)) {
               agent.stats.blindShots += 1;
               if (!agent.isFiller) agent.fitness -= 2; // tránh bắn bừa vào tường / bắn mù
@@ -1816,9 +2125,9 @@ export class Trainer {
 
       agent.stats.aliveTicks += 1;
       agent.matchAliveTicks += 1;
-      // Chi phí sống sót: -0.1/tick (không còn thưởng +0.01/tick cũ)
+      // Chi phí sống sót: PATCH_V2 -0.35/tick; legacy -0.1/tick (không còn thưởng +0.01/tick cũ)
       if (!agent.isFiller) {
-        agent.fitness -= COMBAT_ALIVE_COST;
+        agent.fitness -= aliveCost;
       }
     }
 
@@ -1857,6 +2166,7 @@ export class Trainer {
             // Tự bắn trúng mình sau khi đạn nảy: tính phát hụt, không phải đe dọa của địch
             victimAgent.selfHits += 1;
             resolveShot(victimAgent, bullet.id, false);
+            if (this.patchV2) victimAgent.lastDamageTick = this.tick; // PATCH_V2: tự bắn cũng tính là có nhận đòn
             if (!victimAgent.isFiller) victimAgent.fitness -= p.selfHitPenalty;
             for (const a of agents) this.resolveThreatsForBullet(a, bullet.id, false);
           } else {
@@ -1884,8 +2194,8 @@ export class Trainer {
                   0,
                   Math.min(1, (shotDist - KILL_DIST_MIN) / (KILL_DIST_MAX - KILL_DIST_MIN))
                 );
-                const distFactor =
-                  KILL_DIST_FACTOR_MIN + (KILL_DIST_FACTOR_MAX - KILL_DIST_FACTOR_MIN) * distRatio;
+                const factorMin = this.patchV2 ? KILL_DIST_FACTOR_MIN : LEGACY_KILL_DIST_FACTOR_MIN;
+                const distFactor = factorMin + (KILL_DIST_FACTOR_MAX - factorMin) * distRatio;
                 shooterAgent.fitness +=
                   (180 + aliveEnemiesAtKill * 30) * p.killScale * distFactor;
               }
@@ -1932,7 +2242,7 @@ export class Trainer {
     }
 
     this.episode += 1;
-    if (this.episode < EPISODES) {
+    if (this.episode < this.episodes) {
       this.startEpisode();
       return false;
     }
@@ -1987,8 +2297,8 @@ export class Trainer {
     this.lastTraitCrossTotal = prevTraitTotal;
 
     const topN = Math.min(8, ranked.length);
-    const killRate = ranked.slice(0, topN).reduce((s, a) => s + a.kills, 0) / (topN * EPISODES);
-    const winRate = ranked.slice(0, topN).reduce((s, a) => s + a.wins, 0) / (topN * EPISODES);
+    const killRate = ranked.slice(0, topN).reduce((s, a) => s + a.kills, 0) / (topN * this.episodes);
+    const winRate = ranked.slice(0, topN).reduce((s, a) => s + a.wins, 0) / (topN * this.episodes);
     this.lastMetrics = { killRate, winRate, traitCrossInTop8, traitCrossTotal: prevTraitTotal };
 
     // Cập nhật Hồ sơ năng lực 6 chỉ số (0..100) từ nhóm Top 8 (chỉ để hiển thị/đánh giá)
@@ -2021,8 +2331,11 @@ export class Trainer {
     } else if (this.level < 2) {
       this.champion = best.brain.clone();
     } else if (this.generation % VAL_EVERY === 0) {
-      const eligible = proven.filter(
-        (a) => isMobileFighter(a) && a.stats.shotsFired >= 1
+      // PATCH_V2: champion phải thực sự có chiến tích (trúng đạn hoặc hạ gục); <2 ứng viên → fallback proven
+      const eligible = proven.filter((a) =>
+        this.patchV2
+          ? isMobileFighter(a) && (a.stats.hitsLanded >= 1 || a.kills >= 1)
+          : isMobileFighter(a) && a.stats.shotsFired >= 1
       );
       const contenderPool = (eligible.length >= 2 ? eligible : proven).slice(0, TOURNAMENT_TOP);
       const contenders = [];
@@ -2044,6 +2357,7 @@ export class Trainer {
         );
       }
     }
+    this.rememberChampion();
 
     // Xếp hạng từng bảng đặc tính (gồm cả aim_control, navigator, tactician)
     const topByTrait = {};
