@@ -41,6 +41,7 @@ interface HeadlessConfig {
   hybridAssist?: boolean;
   hybridMode?: string;
   netV2?: boolean;
+  strictBasics?: boolean;
   episodes?: number;
 }
 
@@ -134,6 +135,7 @@ function parseArgs(argv: string[]): HeadlessConfig {
     else if (arg === '--hybrid-assist') cfg.hybridAssist = parseBool(next(), '--hybrid-assist');
     else if (arg === '--hybrid-mode') cfg.hybridMode = next().trim().toLowerCase();
     else if (arg === '--net-v2') cfg.netV2 = parseBool(next(), '--net-v2');
+    else if (arg === '--strict-basics') cfg.strictBasics = parseBool(next(), '--strict-basics');
     else if (arg === '--episodes') cfg.episodes = Math.max(1, Math.floor(Number(next())));
     else if (arg === '--help' || arg === '-h') {
       console.log(
@@ -141,6 +143,7 @@ function parseArgs(argv: string[]): HeadlessConfig {
           '  [--pop-size 128] [--eval-every 10] [--eval-matches 200] [--eval-seed 20261227]\n' +
           '  [--checkpoint-every 10] [--patch-v2 on|off] [--hybrid-assist on|off] [--hybrid-mode override|observe|both|off]\n' +
           '  [--net-v2 on|off] (NET_V2: mạng [input,48,24,4], input 33/40 theo chế độ hybrid)\n' +
+          '  [--strict-basics on|off] (Cơ bản khắt khe: map 1 hướng bắn trúng, 5 viên/lượt, 6 bản sao phải 5/5 mới qua map)\n' +
           '  [--episodes N] [--quiet]'
       );
       process.exit(0);
@@ -153,7 +156,7 @@ function parseArgs(argv: string[]): HeadlessConfig {
     const flagTag =
       cfg.patchV2 === undefined
         ? 'default'
-        : [cfg.patchV2 ? 'p2' : 'legacy', cfg.hybridAssist ? `hyb-${cfg.hybridMode ?? 'override'}` : '', cfg.netV2 ? 'net2' : '']
+        : [cfg.patchV2 ? 'p2' : 'legacy', cfg.hybridAssist ? `hyb-${cfg.hybridMode ?? 'override'}` : '', cfg.netV2 ? 'net2' : '', cfg.strictBasics ? 'strict' : '']
             .filter(Boolean)
             .join('-');
     cfg.label = `s${cfg.seed}-${flagTag}`;
@@ -184,6 +187,7 @@ function main() {
   if (cfg.hybridAssist !== undefined) trainerOptions.hybridAssist = cfg.hybridAssist;
   if (cfg.hybridMode !== undefined) trainerOptions.hybridMode = cfg.hybridMode;
   if (cfg.netV2 !== undefined) trainerOptions.netV2 = cfg.netV2;
+  if (cfg.strictBasics !== undefined) trainerOptions.strictBasics = cfg.strictBasics;
   if (cfg.episodes !== undefined) trainerOptions.episodes = cfg.episodes;
 
   const trainer = new InstrumentedTrainer(trainerOptions as unknown as ConstructorParameters<typeof Trainer>[0]);
@@ -233,6 +237,7 @@ function main() {
         hybridAssist: cfg.hybridAssist,
         hybridMode: cfg.hybridMode,
         netV2: cfg.netV2,
+        strictBasics: cfg.strictBasics,
         episodes: cfg.episodes,
       })}`
   );
@@ -249,6 +254,7 @@ function main() {
       generation: completed,
       stage: trainer.stage,
       level: trainer.level,
+      strictMapIndex: trainer.strictBasics && trainer.level === 0 ? trainer.strictMapIndex : null,
       episodes: trainer.episodes,
       lastBest: round(trainer.lastBest, 1),
       lastAvg: round(trainer.lastAvg, 1),
@@ -296,6 +302,7 @@ function main() {
           hybridAssist: cfg.hybridAssist,
           hybridMode: cfg.hybridMode,
           netV2: cfg.netV2,
+          strictBasics: cfg.strictBasics,
           episodes: cfg.episodes,
         },
         metrics: genEntry,
@@ -366,6 +373,7 @@ function main() {
     generation: completed,
     stage: trainer.stage,
     level: trainer.level,
+    strictMapIndex: trainer.strictBasics && trainer.level === 0 ? trainer.strictMapIndex : null,
     lastBest: round(trainer.lastBest, 1),
     lastAvg: round(trainer.lastAvg, 1),
     lastMetrics: trainer.lastMetrics,

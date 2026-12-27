@@ -13,6 +13,7 @@ import {
   emptyAbilities,
   exportProfileJSON,
   getProfileById,
+  resolveTrainingStart,
   sanitizeAbilities,
   updateProfile,
   type AIAbilityProfile,
@@ -62,6 +63,9 @@ interface Stats {
   winRate: number;
   traitCrossInTop8: number;
   traitCrossTotal: number;
+  strictBasics: boolean;
+  strictMapIndex: number;
+  strictMapCount: number;
 }
 
 interface TrainScreenProps {
@@ -70,7 +74,7 @@ interface TrainScreenProps {
   onExit: () => void;
 }
 
-export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProps) {
+export function TrainScreen({ profile: initialProfile, initialMode = 'combat', onExit }: TrainScreenProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -96,6 +100,7 @@ export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProp
       generation: payload.generation,
       bestFitness: Math.max(cur.bestFitness, payload.bestFitness),
       level: payload.level,
+      strictMapIndex: payload.strictMapIndex ?? cur.strictMapIndex ?? 0,
       history: nextHistory,
     });
     if (updated) profileRef.current = updated;
@@ -103,24 +108,39 @@ export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProp
 
   if (!trainerRef.current) {
     const fresh = getProfileById(initialProfile.id) ?? initialProfile;
-    profileRef.current = fresh;
+    // Chọn Cơ bản khắt khe cho hồ sơ đang ở level khác → đưa bộ não hiện tại về level 0 (giữ trọng số).
+    const start = resolveTrainingStart(fresh, initialMode ?? 'combat');
+    const synced = updateProfile(fresh.id, {
+      trainMode: start.trainMode,
+      level: start.level,
+      strictMapIndex: start.strictMapIndex,
+    });
+    const profile = synced ?? {
+      ...fresh,
+      trainMode: start.trainMode,
+      level: start.level,
+      strictMapIndex: start.strictMapIndex,
+    };
+    profileRef.current = profile;
     let brain: NeuralNet | null = null;
-    if (fresh.brain) {
+    if (profile.brain) {
       try {
-        brain = NeuralNet.fromJSON(fresh.brain);
+        brain = NeuralNet.fromJSON(profile.brain);
       } catch {
         brain = null;
       }
     }
     trainerRef.current = new Trainer({
       resume: Boolean(brain),
-      profileName: fresh.name,
-      color: fresh.color,
+      profileName: profile.name,
+      color: profile.color,
       initialBrain: brain,
-      initialGeneration: fresh.generation,
-      initialLevel: fresh.level,
-      initialAbilities: sanitizeAbilities(fresh.abilities),
-      initialTraitChampions: fresh.traitChampions ?? null,
+      initialGeneration: profile.generation,
+      initialLevel: start.level,
+      initialStrictMapIndex: start.strictMapIndex,
+      initialAbilities: sanitizeAbilities(profile.abilities),
+      initialTraitChampions: profile.traitChampions ?? null,
+      strictBasics: start.strictBasics,
       onSave: (payload) => handleSave.current(payload),
     });
   }
@@ -217,6 +237,9 @@ export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProp
           winRate: trainer.lastMetrics.winRate,
           traitCrossInTop8: trainer.lastMetrics.traitCrossInTop8,
           traitCrossTotal: trainer.lastMetrics.traitCrossTotal,
+          strictBasics: trainer.strictBasics,
+          strictMapIndex: trainer.strictMapIndex,
+          strictMapCount: trainer.strictMapCount,
         });
         statsAt = now;
         ticks = 0;
@@ -289,6 +312,7 @@ export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProp
       generation: 0,
       bestFitness: 0,
       level: 0,
+      strictMapIndex: 0,
       history: [],
     });
     if (updated) profileRef.current = updated;
@@ -323,7 +347,14 @@ export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProp
               {initialProfile.name}
             </span>
             <span className="font-mono-tabular text-[11px] font-bold text-[#6B7280]">
-              {LEVEL_NAMES[stats?.level ?? 0] ?? 'Chiến trường'} · Gen {stats?.generation ?? 1} · Ep {stats?.episode ?? 1}/{stats?.episodes ?? EPISODES} · {stats?.tick ?? 0}/{stats?.maxTicks ?? 360}
+              {stats?.strictBasics && (stats?.level ?? 0) === 0
+                ? 'Cơ bản khắt khe'
+                : (LEVEL_NAMES[stats?.level ?? 0] ?? 'Chiến trường')}{' '}
+              · Gen {stats?.generation ?? 1} · Ep {stats?.episode ?? 1}/{stats?.episodes ?? EPISODES}
+              {stats?.strictBasics && (stats?.level ?? 0) === 0
+                ? ` · Map ${(stats?.strictMapIndex ?? 0) + 1}/${stats?.strictMapCount ?? 1}`
+                : ''}{' '}
+              · {stats?.tick ?? 0}/{stats?.maxTicks ?? 360}
               {(stats?.level ?? 0) === 2 ? ` · Sống ${stats?.alive ?? 0}/${stats?.totalPop ?? 0}` : ` · Đạt ${Math.round((stats?.passRate ?? 0) * 100)}%`}
             </span>
           </div>

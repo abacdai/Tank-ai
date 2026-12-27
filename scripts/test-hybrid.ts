@@ -8,6 +8,7 @@
  *  - decide override (né nguy hiểm, chặn bắn nguy hiểm, cho phép bắn đón) + chế độ observe/off
  *  - createPilot dùng feature 33..39 và override trên engine thật
  *  - Trainer chọn đúng kích thước mạng theo cờ hybrid
+ *  - Cơ bản khắt khe (strictBasics): map 1 hướng bắn trúng, 5 viên/lượt, 6 bản sao phải 5/5 mới qua map
  * Chạy: npx tsx scripts/test-hybrid.ts  (hoặc npm run test:hybrid)
  */
 import {
@@ -15,6 +16,8 @@ import {
   BULLET_SPEED,
   BULLET_TTL,
   CELL,
+  DT,
+  TURN_SPEED,
   WALL_T,
   buildWalls,
   createTank,
@@ -22,6 +25,7 @@ import {
 import type { BulletState, MazeData } from '../src/shared/gameTypes.ts';
 import {
   BASE_INPUTS,
+  DECISION_TICKS,
   HYBRID_INPUTS,
   LEGACY_STORAGE_KEY,
   NeuralNet,
@@ -52,8 +56,14 @@ import {
   HYBRID_LEAD_ERROR_MAX,
 } from '../src/ai/config.ts';
 import { dodgeAdvice, fireSafety, leadAim } from '../src/ai/skills.ts';
-import { PROFILES_STORAGE_KEY, loadProfiles } from '../src/ai/profiles.ts';
-import { Trainer } from '../src/ai/trainer.js';
+import { PROFILES_STORAGE_KEY, loadProfiles, resolveTrainingStart } from '../src/ai/profiles.ts';
+import {
+  Trainer,
+  STRICT_BASICS_BULLETS,
+  STRICT_BASICS_MAPS,
+  analyzeStrictBasicsMap,
+  getStrictBasicsMap,
+} from '../src/ai/trainer.js';
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('ASSERT FAIL: ' + msg);
@@ -918,6 +928,164 @@ function testNetV2(): void {
   console.log('[ok] NET_V2: sizes [input,48,24,4] tuỳ chọn, mạng sâu forward/clone/crossover/mutation/JSON, từ chối brain Phase 2 rõ ràng, Trainer netV2');
 }
 
+/* ───────────── 10. Cơ bản khắt khe (strictBasics) ───────────── */
+
+/** Brain kịch bản cho test: xoay tới goalAngle rồi bắn (tái dùng mảng output). */
+function scriptedAimForward(goalAngle: number) {
+  const out = new Float32Array(4);
+  return (inputs: Float32Array) => {
+    const angle = Math.atan2(inputs[16], inputs[17]);
+    const diff = Math.atan2(Math.sin(goalAngle - angle), Math.cos(goalAngle - angle));
+    const maxStep = TURN_SPEED * DT * DECISION_TICKS;
+    out[0] = 0;
+    out[1] = clamp(diff / maxStep, -1, 1);
+    out[2] = 0;
+    out[3] = Math.abs(diff) < 0.004 ? 1 : 0;
+    return out;
+  };
+}
+
+function testStrictBasics(): void {
+  // 1. Mọi map dựng sẵn phải qua kiểm chứng vật lý: không LOS thẳng, đúng 1 dải trúng, nảy >= 1.
+  for (let i = 0; i < STRICT_BASICS_MAPS.length; i += 1) {
+    const a = analyzeStrictBasicsMap(i);
+    assert(!a.los, `strict map ${i} không được có LOS thẳng`);
+    assert(a.runs === 1, `strict map ${i} phải có đúng 1 dải hướng trúng (runs=${a.runs})`);
+    assert(a.hitCount >= 2, `strict map ${i} phải có dải trúng >= 1° (hits=${a.hitCount})`);
+    assert(a.widthDeg <= 6, `strict map ${i} dải trúng quá rộng (${a.widthDeg}°)`);
+    assert(a.bouncesMin >= 1, `strict map ${i} phải nảy >= 1 lần`);
+    assert(a.solutionAngle !== null, `strict map ${i} phải có góc lời giải`);
+  }
+  assert(getStrictBasicsMap(STRICT_BASICS_MAPS.length).index === 0, 'strict map cuộn vòng về map 0');
+  console.log(`[ok] strict basics: ${STRICT_BASICS_MAPS.length} map dựng sẵn chỉ có 1 dải hướng bắn trúng, không LOS, nảy >= 1`);
+
+  // 2. Cấu trúc Trainer strict: 6 bản sao/genome, cùng map, mỗi tank tối đa 5 viên.
+  const t = new Trainer({ popSize: 4, resume: false, instinct: false, strictBasics: true, onSave: () => {} });
+  assert(t.strictBasics && t.level === 0 && t.stage === 'basics', 'strict trainer bắt đầu ở Cơ bản');
+  assert(t.matches.length === t.agents.length * 6, 'strict: 6 bản sao song song mỗi genome');
+  assert(t.agents.length === 4, 'strict: popSize 4 giữ đúng 4 genome');
+  assert(t.matches.every((m) => m.strict && m.stage === 'basics' && m.mapIndex === 0), 'strict: mọi trận dùng map 0');
+  assert(t.matches.every((m) => m.tanks[0].maxBullets === STRICT_BASICS_BULLETS), 'strict: mỗi tank tối đa 5 viên');
+  assert(t.matches.every((m) => m.maze === t.matches[0].maze), 'strict: cả 6 bản sao cùng một map');
+  assert(t.stageEpisodeTicks === 900, 'strict: trần lượt 900 tick');
+
+  // 3. Ngắm đúng hướng lời giải + bắn đủ 5 viên → cả 6 bản sao 5/5 → qua map 1.
+  const sol = analyzeStrictBasicsMap(0).solutionAngle!;
+  for (const a of t.agents) a.brain.forward = scriptedAimForward(sol);
+  let guard = 0;
+  while (t.episode === 0 && guard < 3000) {
+    t.update();
+    guard += 1;
+  }
+  assert(t.episode >= 1 || t.level >= 1, 'strict: episode 0 phải kết thúc');
+  assert(t.strictMapIndex === 1, `strict: qua map mới sau khi cả 6 bản sao 5/5 (index=${t.strictMapIndex})`);
+  assert(t.matches.every((m) => m.mapIndex === 1), 'strict: episode kế tiếp dùng map 1');
+  assert(
+    t.agents.every(
+      (a) =>
+        a.stats.strictMapClears === 1 &&
+        a.stats.basicsTrials === 6 &&
+        a.stats.basicsTrialHits === 6 &&
+        a.stats.shotsFired === 6 * STRICT_BASICS_BULLETS &&
+        a.stats.targetsHit === 6 * STRICT_BASICS_BULLETS
+    ),
+    'strict: mỗi genome 6/6 bản sao 5/5, bắn đúng 30 viên trúng 30'
+  );
+
+  // 4. Ngắm sai + bắn đủ 5 viên: không qua map, mỗi phát trượt bị phạt rất nặng (400).
+  const tFail = new Trainer({ popSize: 2, resume: false, instinct: false, strictBasics: true, onSave: () => {} });
+  const wrong = Math.atan2(Math.sin(sol + Math.PI), Math.cos(sol + Math.PI));
+  for (const a of tFail.agents) a.brain.forward = scriptedAimForward(wrong);
+  guard = 0;
+  while (tFail.episode === 0 && guard < 3000) {
+    tFail.update();
+    guard += 1;
+  }
+  assert(tFail.episode >= 1 || tFail.level >= 1, 'strict fail: episode 0 phải kết thúc');
+  assert(tFail.strictMapIndex === 0, 'strict fail: không qua map khi trượt');
+  assert(
+    tFail.agents.every(
+      (a) =>
+        a.stats.strictMapClears === 0 &&
+        a.stats.basicsTrials === 6 &&
+        a.stats.basicsTrialHits === 0 &&
+        a.stats.shotsFired === 6 * STRICT_BASICS_BULLETS &&
+        a.stats.targetsHit === 0 &&
+        a.fitness <= -6 * STRICT_BASICS_BULLETS * 400
+    ),
+    'strict fail: 0 hit, mỗi bản sao bắn hết 5 viên trượt và bị phạt nặng'
+  );
+
+  // 5. Không bật cờ → Cơ bản cũ giữ nguyên; resume giữ đúng level 0 khi TrainScreen truyền rõ.
+  const tNormal = new Trainer({ popSize: 2, resume: false, instinct: false, onSave: () => {} });
+  assert(!tNormal.strictBasics && tNormal.stageEpisodeTicks === 720, 'không bật strict: Cơ bản cũ giữ trần 720 tick');
+  assert(tNormal.matches.every((m) => !m.strict && m.mapIndex === undefined), 'không bật strict: không đánh dấu strict');
+  const resumed = new Trainer({
+    popSize: 4,
+    resume: true,
+    initialBrain: instinctBrain(),
+    initialGeneration: 3,
+    initialLevel: 0,
+    strictBasics: true,
+    onSave: () => {},
+  });
+  assert(resumed.level === 0 && resumed.generation === 4, 'resume strict giữ level 0 khi initialLevel = 0');
+  const legacyResumed = new Trainer({
+    popSize: 4,
+    resume: true,
+    initialBrain: instinctBrain(),
+    initialGeneration: 3,
+    onSave: () => {},
+  });
+  assert(legacyResumed.level === 2, 'resume không initialLevel + gen > 0 vẫn vào Chiến trường như cũ');
+
+  // 6. Chọn strict cho hồ sơ gen 812 (level 2): đưa về level 0, giữ nguyên trọng số, gen tiếp tục 813; resume strict giữ map.
+  assert(
+    resolveTrainingStart({ level: 2, trainMode: 'combat', strictMapIndex: 0 }, 'strict').level === 0,
+    'resolveTrainingStart: hồ sơ combat level 2 chọn strict → level 0'
+  );
+  assert(
+    resolveTrainingStart({ level: 2, trainMode: undefined, strictMapIndex: 0 }, 'strict').strictMapIndex === 0,
+    'resolveTrainingStart: vào strict lần đầu → map 0'
+  );
+  const resStrict = resolveTrainingStart({ level: 0, trainMode: 'strict', strictMapIndex: 3 }, 'strict');
+  assert(resStrict.strictBasics && resStrict.level === 0 && resStrict.strictMapIndex === 3, 'resolveTrainingStart: đang strict → resume level/map');
+  const resStrictCombat = resolveTrainingStart({ level: 2, trainMode: 'strict', strictMapIndex: 1 }, 'strict');
+  assert(resStrictCombat.level === 2, 'resolveTrainingStart: strict đã qua basics → resume level 2');
+  const resNormal = resolveTrainingStart({ level: 2, trainMode: 'strict', strictMapIndex: 1 }, 'combat');
+  assert(!resNormal.strictBasics && resNormal.level === 2 && resNormal.trainMode === 'combat', 'resolveTrainingStart: chọn thường giữ level');
+  const tForce = new Trainer({
+    popSize: 4,
+    resume: true,
+    initialBrain: instinctBrain(),
+    initialGeneration: 812,
+    initialLevel: 0,
+    initialStrictMapIndex: 0,
+    strictBasics: true,
+    onSave: () => {},
+  });
+  assert(tForce.level === 0 && tForce.generation === 813, 'strict trên hồ sơ gen 812: vào level 0, gen 813');
+  assert(tForce.champion?.sizes.join('-') === '33-24-4', 'strict trên hồ sơ cũ giữ nguyên bộ não/kiến trúc');
+  assert(tForce.matches.every((m) => m.strict && m.mapIndex === 0), 'strict hồ sơ cũ: dùng map khắt khe 0');
+  const tResumeMap = new Trainer({
+    popSize: 4,
+    resume: true,
+    initialBrain: instinctBrain(),
+    initialGeneration: 812,
+    initialLevel: 0,
+    initialStrictMapIndex: 2,
+    strictBasics: true,
+    onSave: () => {},
+  });
+  assert(tResumeMap.strictMapIndex === 2, 'resume strict giữ strictMapIndex đã lưu');
+  assert(tResumeMap.matches.every((m) => m.strict && m.mapIndex === 2), 'resume strict dùng đúng map đã lưu');
+  assert(
+    resolveTrainingStart({ level: 0, trainMode: 'strict', strictMapIndex: 2 }, 'strict').strictMapIndex === 2,
+    'resolveTrainingStart: resume strict trả đúng map 2'
+  );
+  console.log('[ok] strict basics: 6 bản sao 5/5 mới qua map, sai hướng bị phạt nặng, hồ sơ cũ vào thẳng strict, lưu map');
+}
+
 /* ───────────── main ───────────── */
 
 function main(): void {
@@ -930,6 +1098,7 @@ function main(): void {
   testCreatePilot();
   testTrainerWiring();
   testNetV2();
+  testStrictBasics();
   console.log('HYBRID TESTS OK');
 }
 

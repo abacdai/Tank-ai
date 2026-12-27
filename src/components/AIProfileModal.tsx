@@ -25,7 +25,7 @@ export function AIProfileModal({ onSelectProfile, onClose }: AIProfileModalProps
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [profiles, setProfiles] = useState<AIProfile[]>(() => loadProfiles());
   const [tab, setTab] = useState<'list' | 'create'>(() => (loadProfiles().length > 0 ? 'list' : 'create'));
-  const mode: TrainMode = 'combat';
+  const [mode, setMode] = useState<TrainMode>('combat');
   const [notice, setNotice] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
@@ -142,6 +142,33 @@ export function AIProfileModal({ onSelectProfile, onClose }: AIProfileModalProps
             <span>Tạo mới</span>
           </button>
         </div>
+
+        {/* Chọn chế độ huấn luyện */}
+        <div className="mt-2.5 grid shrink-0 grid-cols-2 gap-1 rounded-xl bg-[#EAE5DA]/60 p-1">
+          <button
+            type="button"
+            onClick={() => setMode('combat')}
+            className={`h-8 rounded-lg text-xs font-bold transition-all ${
+              mode === 'combat' ? 'bg-white text-[#1C2026] shadow-sm' : 'text-[#4B5563]'
+            }`}
+          >
+            Huấn luyện thường
+          </button>
+          <button
+            type="button"
+            onClick={() => setMode('strict')}
+            className={`h-8 rounded-lg text-xs font-bold transition-all ${
+              mode === 'strict' ? 'bg-white text-[#1C2026] shadow-sm' : 'text-[#4B5563]'
+            }`}
+          >
+            Cơ bản khắt khe
+          </button>
+        </div>
+        <p className="mt-1.5 shrink-0 text-[11px] leading-snug text-[#6B7280]">
+          {mode === 'strict'
+            ? 'Cơ bản khắt khe: đưa bộ não hiện tại của hồ sơ (kể cả đã train lâu) vào giai đoạn khắt khe, giữ nguyên trọng số đã học. Map chỉ có 1 hướng bắn trúng, đúng 5 viên/lượt, trượt bị phạt rất nặng; cả 6 bản sao song song trúng 5/5 mới qua map.'
+            : 'Huấn luyện tiêu chuẩn: Cơ bản → Tìm đường → Chiến trường.'}
+        </p>
 
         {notice && (
           <p className="mt-2.5 rounded-lg bg-[#1C2026]/85 px-3 py-1.5 text-xs font-medium text-[#FAF8F4]">

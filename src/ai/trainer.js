@@ -1,6 +1,8 @@
 /**
  * trainer.js — Huấn luyện AI theo 3 nguyên tắc nền tảng + Battle Royale Self-Play (KHÔNG vòng bo):
  *  - Nguyên tắc 1 ('basics'): Xe đứng yên, xoay nòng, ngắm và bắn trúng bia trước khi ra chiến trường.
+ *    Bật `strictBasics` → "Cơ bản khắt khe": map dựng sẵn chỉ có 1 hướng bắn trúng, mỗi lượt
+ *    đúng 5 viên (5/5 mới tính đạt), trượt bị phạt rất nặng; cả 6 bản sao song song đều 5/5 mới qua map.
  *  - Nguyên tắc 2 ('navigation'): Tìm đường qua mê cung, tránh cạ góc tường, thoát vị trí mắc kẹt.
  *  - Nguyên tắc 3 ('combat'): Battle Royale 8 xe/mê cung — nhận diện đối thủ, căn góc đón đầu,
  *    chọn thời điểm khai hỏa chuẩn, sinh tồn và tiêu diệt đối thủ.
@@ -54,6 +56,7 @@ import {
   DEFAULT_HYBRID_MODE,
   DEFAULT_NET_V2,
   DEFAULT_PATCH_V2,
+  DEFAULT_STRICT_BASICS,
   HARD_OPPONENTS_PER_MATCH,
   HOF_SIZE,
   KILL_DIST_FACTOR_MAX,
@@ -99,6 +102,13 @@ const BASICS_MAX_DIST = 650;
 const NAV_TICKS = 540; // 9 giây / hiệp tập tìm đường
 const BASICS_PASS_RATIO = 0.4;
 const NAV_PASS_RATIO = 0.35;
+// ── Cơ bản khắt khe (strictBasics) ──
+export const STRICT_BASICS_BULLETS = 5; // mỗi lượt thử đúng 5 viên, bắn hết 5 viên
+const STRICT_BASICS_TRIAL_TICKS = 900; // trần 15 giây / lượt (đạn có TTL 9.5 giây)
+const STRICT_BASICS_HIT_BONUS = 200; // mỗi viên trúng
+const STRICT_BASICS_MISS_PENALTY = 400; // phạt rất nặng mỗi viên trượt (hết tầm / tự bắn / chưa kịp bắn)
+const STRICT_BASICS_SELF_HIT_PENALTY = 400; // phạt thêm khi tự bắn trúng mình
+const STRICT_BASICS_CLEAR_BONUS = 600; // thưởng thêm khi trúng đủ 5/5
 const STUCK_RADIUS = 28;
 const ESCAPE_RADIUS = 44;
 const NAV_STUCK_TICKS = 45;
@@ -141,6 +151,7 @@ export const LEVEL_NAMES = ['Cơ bản', 'Tìm đường', 'Chiến trường'];
 
 export const TRAIN_MODE_LABELS = {
   combat: 'Đấu',
+  strict: 'Cơ bản khắt khe',
 };
 
 const MATCH_COLORS = ['crimson', 'cobalt', 'emerald', 'amber', 'violet', 'cyan', 'rose', 'slate'];
@@ -208,6 +219,8 @@ function createAgentStats() {
     // Số lượt thử / lượt trúng basics (dùng cho điều kiện đạt chuẩn giai đoạn Cơ bản)
     basicsTrials: 0,
     basicsTrialHits: 0,
+    // Cơ bản khắt khe: số lần genome vượt map (cả 6 bản sao song song đều 5/5)
+    strictMapClears: 0,
   };
 }
 
@@ -288,6 +301,12 @@ function makeAgent(id, brain, isFiller = false) {
     noFireStreak: 0,
     trialFlushed: false,
     trialHit: false,
+    trialShots: 0,
+    trialHits: 0,
+    // Cơ bản khắt khe
+    strictBasics: false,
+    strictCopiesDone: 0,
+    strictCopiesHit: 0,
     parent: null,
   };
 }
@@ -456,6 +475,7 @@ function isMobileFighter(a) {
 /** Kiểm tra đạt chuẩn Nguyên tắc 1 (basics mới: bắn trúng bia, không cần di chuyển). */
 function passedBasics(a) {
   const s = a.stats;
+  if (a.strictBasics) return s.strictMapClears >= 1;
   const hitRate = s.basicsTrials > 0 ? s.basicsTrialHits / s.basicsTrials : 0;
   const rawAcc = s.shotsFired > 0 ? s.targetsHit / s.shotsFired : 0;
   return (
@@ -803,6 +823,119 @@ function getVerifiedBasicsMap(tier) {
   return pool[Math.floor(Math.random() * pool.length)];
 }
 
+/* ───────────── Cơ bản khắt khe: map dựng sẵn, chỉ có 1 hướng bắn trúng ───────────── */
+
+/**
+ * 6 map dựng sẵn (kiểm chứng bằng vật lý engine qua `analyzeStrictBasicsMap`):
+ *  - Không có đường bắn thẳng (`hasLineOfSight = false`) → buộc phải nảy tường.
+ *  - Quét 720 hướng (0.5°): đúng MỘT dải trúng liên tục (rộng 1°–5.5°), không có hướng nào khác.
+ *  - Xếp từ dễ tới khó (dải trúng rộng, ít nảy → hẹp, nhiều nảy).
+ *  - `h`: tường ngang (ROWS+1 hàng × COLS), `v`: tường dọc (ROWS hàng × COLS+1); '1' = có tường.
+ */
+export const STRICT_BASICS_MAPS = [
+  {
+    sc: 4, sr: 4, tc: 13, tr: 4, // 5.5°, 4 lần nảy, 612px
+    h: ['11111111111111','00000000000000','00000000000000','00000000000000','00001110000000','00000000000000','00000000000111','00000000000000','00000000000000','11111111111111'],
+    v: ['100000000000001','100000000000001','100000000000001','111000000000101','111000000100101','111000100000101','101000100000101','101000100000101','100000100000001'],
+  },
+  {
+    sc: 12, sr: 4, tc: 6, tr: 8, // 3.0°, 5–8 lần nảy, 490px
+    h: ['11111111111111','00000000000000','00000111110000','00000000000000','01111000000000','00000000001111','00000000000000','00000000100000','00000000000000','11111111111111'],
+    v: ['100000000000001','100000000010001','100000000010001','100000000010001','100000000010001','100000000000001','100000000000001','100000010000001','100000010000001'],
+  },
+  {
+    sc: 2, sr: 6, tc: 3, tr: 0, // 2.5°, 3–4 lần nảy, 414px
+    h: ['11111111111111','11000000000000','00000000000000','00000000000000','01111100000000','00000000000000','00000000000000','00000000000000','00000000000000','11111111111111'],
+    v: ['110000000000001','110000000000001','110000100000001','110000100000001','110000100000001','100000100000001','100000100000001','100000000010001','100000000010001'],
+  },
+  {
+    sc: 3, sr: 8, tc: 3, tr: 0, // 2.0°, 6–7 lần nảy, 544px
+    h: ['11111111111111','00000000000000','00000000000000','00000000000000','00001111000000','00010000000000','00000001100000','00000000000000','00000000000000','11111111111111'],
+    v: ['100100001000001','100100001000001','100100001000001','110100001000001','110000000000001','110000000000001','110000000000001','110000000000001','100000000000001'],
+  },
+  {
+    sc: 11, sr: 2, tc: 5, tr: 5, // 1.5°, 3–4 lần nảy, 456px
+    h: ['11111111111111','00000000000000','00000000000000','00000000000000','00000000000000','00000000000000','00000000000000','00000000000000','00000111110000','11111111111111'],
+    v: ['100000000000001','100000000010001','100000100010001','110000100110001','110000100010001','110000100000001','100000100001001','100000100001001','100000000001001'],
+  },
+  {
+    sc: 4, sr: 8, tc: 9, tr: 7, // 1.0°, 5 lần nảy, 347px
+    h: ['11111111111111','00000000000000','00000000000000','00000000000000','00111000000000','00000000000000','00001111100000','00000000111000','00000001000000','11111111111111'],
+    v: ['100000001000001','100000001000001','100000000000001','100000000000001','100100000000001','100100000000001','100000010000001','100000010000001','100000010000001'],
+  },
+];
+
+const strictBasicsMapCache = new Array(STRICT_BASICS_MAPS.length).fill(null);
+
+/** Map khắt khe theo chỉ số (lazy, cache); toạ độ tâm ô giống map basics. */
+export function getStrictBasicsMap(index) {
+  const n = STRICT_BASICS_MAPS.length;
+  const slot = ((Math.floor(index) % n) + n) % n;
+  const cached = strictBasicsMapCache[slot];
+  if (cached) return cached;
+  const def = STRICT_BASICS_MAPS[slot];
+  const hWalls = def.h.map((row) => row.split('').map((ch) => ch === '1'));
+  const vWalls = def.v.map((row) => row.split('').map((ch) => ch === '1'));
+  const map = {
+    index: slot,
+    tier: 2,
+    strict: true,
+    maze: gridToMaze(hWalls, vWalls),
+    x: (def.sc + 0.5) * CELL,
+    y: (def.sr + 0.5) * CELL,
+    tx: (def.tc + 0.5) * CELL,
+    ty: (def.tr + 0.5) * CELL,
+    clusters: [],
+  };
+  strictBasicsMapCache[slot] = map;
+  return map;
+}
+
+/**
+ * Kiểm chứng 1 map khắt khe bằng vật lý thật: quét 720 hướng, đếm dải trúng liên tục trên vòng tròn.
+ * Map hợp lệ: không LOS thẳng, đúng 1 dải trúng (`runs = 1`), mỗi hướng trúng nảy >= 1 lần.
+ */
+export function analyzeStrictBasicsMap(index) {
+  const map = getStrictBasicsMap(index);
+  const shooter = createTank('sim_s', map.x, map.y, 0, { invulnerableTimer: 0, maxBullets: STRICT_BASICS_BULLETS });
+  const target = createTank('sim_t', map.tx, map.ty, 0, { invulnerableTimer: 0 });
+  shooter.invulnerableTimer = 0;
+  target.invulnerableTimer = 0;
+  const tanks = [shooter, target];
+  const N = BASICS_ANGLE_SAMPLES;
+  const results = new Array(N);
+  for (let i = 0; i < N; i += 1) {
+    results[i] = testBasicsAngle(map.maze, shooter, target, tanks, -Math.PI + (i * Math.PI * 2) / N);
+  }
+  let runs = 0;
+  let hitCount = 0;
+  let bouncesMin = Infinity;
+  let bouncesMax = 0;
+  const hitIndices = [];
+  for (let i = 0; i < N; i += 1) {
+    const r = results[i];
+    if (!r) continue;
+    hitCount += 1;
+    hitIndices.push(i);
+    bouncesMin = Math.min(bouncesMin, r.bounces);
+    bouncesMax = Math.max(bouncesMax, r.bounces);
+    if (!results[(i - 1 + N) % N]) runs += 1;
+  }
+  const los = hasLineOfSight(map.maze, map.x, map.y, map.tx, map.ty);
+  return {
+    index: map.index,
+    los,
+    runs,
+    hitCount,
+    widthDeg: (hitCount * 360) / N,
+    bouncesMin: hitCount ? bouncesMin : 0,
+    bouncesMax,
+    solutionAngle: hitIndices.length
+      ? -Math.PI + (hitIndices[Math.floor(hitIndices.length / 2)] * Math.PI * 2) / N
+      : null,
+  };
+}
+
 /** Chọn `count` ô spawn cách nhau tốt nhất trong mê cung (không úp mặt vào tường). */
 function pickSpawnPositions(maze, count) {
   const cells = maze.cols * maze.rows;
@@ -933,6 +1066,19 @@ function resolvePendingBasicsShots(agent) {
       rec.resolved = true;
       agent.fitness -= BASICS_MISS_PENALTY;
     }
+  }
+}
+
+/** Cơ bản khắt khe: trúng +STRICT_BASICS_HIT_BONUS, trượt −STRICT_BASICS_MISS_PENALTY (rất nặng). */
+function resolveStrictBasicsShot(agent, bulletId, hit) {
+  const rec = agent.shotRecords.get(bulletId);
+  if (!rec || rec.resolved) return;
+  rec.resolved = true;
+  if (hit) {
+    agent.stats.shotScoreSum += shotDistanceScore(rec.dist);
+    agent.fitness += STRICT_BASICS_HIT_BONUS;
+  } else {
+    agent.fitness -= STRICT_BASICS_MISS_PENALTY;
   }
 }
 
@@ -1099,7 +1245,8 @@ export class Trainer {
     color = 'cobalt',
     initialBrain = null,
     initialGeneration = 0,
-    initialLevel = 0,
+    initialLevel = undefined,
+    initialStrictMapIndex = 0,
     initialAbilities = null,
     initialTraitChampions = null,
     onSave = null,
@@ -1109,6 +1256,7 @@ export class Trainer {
     hybridMode = DEFAULT_HYBRID_MODE,
     netV2 = DEFAULT_NET_V2,
     netV2Hidden = undefined,
+    strictBasics = DEFAULT_STRICT_BASICS,
   } = {}) {
     this.popSize = popSize;
     this.instinct = instinct;
@@ -1124,6 +1272,9 @@ export class Trainer {
     this.hybridMode = String(hybridMode || DEFAULT_HYBRID_MODE).toLowerCase();
     this.netV2 = Boolean(netV2);
     this.netV2Hidden = netV2Hidden === undefined || netV2Hidden === null ? null : [...netV2Hidden];
+    this.strictBasics = Boolean(strictBasics);
+    this.strictMapIndex = 0;
+    this.strictEpisodeCleared = false;
     this.hybrid = resolveHybrid(this.hybridAssist, this.hybridMode);
     this.netSizes = resolveNetSizes({
       hybridAssist: this.hybridAssist,
@@ -1138,6 +1289,7 @@ export class Trainer {
     this.initialBrain = initialBrain;
     this.initialGeneration = initialGeneration;
     this.initialLevel = initialLevel;
+    this.initialStrictMapIndex = initialStrictMapIndex;
     this.initialAbilities = initialAbilities;
     this.traitChampions = {
       aggression: initialTraitChampions?.aggression ?? null,
@@ -1156,8 +1308,12 @@ export class Trainer {
     return STAGES[this.level] ?? 'combat';
   }
 
+  get strictMapCount() {
+    return STRICT_BASICS_MAPS.length;
+  }
+
   get stageEpisodeTicks() {
-    if (this.level === 0) return BASICS_TRIAL_TICKS;
+    if (this.level === 0) return this.strictBasics ? STRICT_BASICS_TRIAL_TICKS : BASICS_TRIAL_TICKS;
     if (this.level === 1) return NAV_TICKS;
     return EPISODE_TICKS;
   }
@@ -1170,16 +1326,27 @@ export class Trainer {
   reset(resume, instinct = this.instinct, opts = {}) {
     this.instinct = instinct;
     this.history = [];
+    this.strictEpisodeCleared = false;
     let savedBrain = null;
     let savedGen = 0;
     let savedLevel = 0;
+    let savedStrictMap = 0;
 
     if (resume) {
       if (opts.keepInitial && this.initialBrain) {
         savedBrain = this.initialBrain;
         savedGen = this.initialGeneration || 0;
-        // Hồ sơ cũ đã train xong (gen > 0, level chưa lưu/bằng 0) vào thẳng Chiến trường
-        savedLevel = this.initialLevel > 0 ? Math.min(2, this.initialLevel) : savedGen > 0 ? 2 : 0;
+        const n = STRICT_BASICS_MAPS.length;
+        const rawMap = Math.floor(Number(this.initialStrictMapIndex));
+        savedStrictMap = Number.isFinite(rawMap) ? ((rawMap % n) + n) % n : 0;
+        // initialLevel do TrainScreen truyền rõ (kể cả 0) thì tôn trọng đúng level đã lưu;
+        // chỉ suy đoán gen > 0 → Chiến trường khi không có initialLevel (hồ sơ cũ).
+        savedLevel =
+          this.initialLevel !== undefined && this.initialLevel !== null
+            ? Math.max(0, Math.min(2, Math.floor(Number(this.initialLevel)) || 0))
+            : savedGen > 0
+              ? 2
+              : 0;
       } else if (!this.onSave) {
         const legacy = loadBest();
         if (legacy) {
@@ -1198,11 +1365,13 @@ export class Trainer {
         savedBrain = null;
         savedGen = 0;
         savedLevel = 0;
+        savedStrictMap = 0;
       }
     }
 
     this.generation = savedGen ? savedGen + 1 : 1;
     this.level = savedBrain ? savedLevel : 0;
+    this.strictMapIndex = savedBrain ? savedStrictMap : 0;
     this.champion = savedBrain ? savedBrain.clone() : null;
     if (!savedBrain && instinct) this.champion = instinctBrain(this.netSizes);
     this.hof = [];
@@ -1284,6 +1453,9 @@ export class Trainer {
     agent.episodes = this.episodes;
     agent.hybridAssist = this.hybridAssist;
     agent.hybridMode = this.hybridMode;
+    agent.strictBasics = this.strictBasics;
+    agent.strictCopiesDone = 0;
+    agent.strictCopiesHit = 0;
     return agent;
   }
 
@@ -1362,13 +1534,63 @@ export class Trainer {
     agent.shaping.shot = 0;
     agent.trialFlushed = false;
     agent.trialHit = false;
+    agent.trialShots = 0;
+    agent.trialHits = 0;
   }
 
   startEpisode() {
     this.tick = 0;
     const matches = [];
 
-    if (this.level === 0) {
+    if (this.level === 0 && this.strictBasics) {
+      // ── Cơ bản khắt khe: cùng 1 map dựng sẵn cho cả quần thể; chỉ qua map khi 1 genome có cả 6 bản sao 5/5 ──
+      if (this.strictEpisodeCleared) {
+        this.strictMapIndex = (this.strictMapIndex + 1) % STRICT_BASICS_MAPS.length;
+        this.strictEpisodeCleared = false;
+      }
+      const map = getStrictBasicsMap(this.strictMapIndex);
+      let matchId = 0;
+      for (const parent of this.agents) {
+        parent.strictCopiesDone = 0;
+        parent.strictCopiesHit = 0;
+      }
+      this.agents.forEach((parent, idx) => {
+        for (let copy = 0; copy < BASICS_TRIALS_PER_GENOME; copy += 1) {
+          const clone = makeAgent(`b_${idx}_${copy}`, parent.brain, false);
+          clone.parent = parent;
+          clone.strictBasics = true;
+          const angle = Math.random() * Math.PI * 2 - Math.PI;
+          const tank = createTank(`b_${matchId}_t`, map.x, map.y, angle, {
+            color: this.color,
+            invulnerableTimer: 0,
+            maxBullets: STRICT_BASICS_BULLETS,
+          });
+          const target = createTank(`bt_${matchId}`, map.tx, map.ty, Math.atan2(map.y - map.ty, map.x - map.tx), {
+            color: 'amber',
+            invulnerableTimer: 0,
+          });
+          this.initAgentForMatch(clone, tank, map.maze);
+          const agentByTankId = new Map([[tank.id, clone]]);
+          matches.push({
+            id: matchId,
+            stage: 'basics',
+            tier: map.tier,
+            strict: true,
+            mapIndex: map.index,
+            maze: map.maze,
+            tanks: [tank, target],
+            target,
+            bullets: [],
+            agents: [clone],
+            agentByTankId,
+            aliveCount: 1,
+            eliminated: [],
+            done: false,
+          });
+          matchId += 1;
+        }
+      });
+    } else if (this.level === 0) {
       // ── Giai đoạn 1: CƠ BẢN (xe & bia cố định; mỗi genome chạy nhiều bản sao thử màn random) ──
       const tier = Math.max(0, Math.min(2, this.episode));
       let matchId = 0;
@@ -1845,6 +2067,41 @@ export class Trainer {
     const agent = match.agents[0];
     if (agent.trialFlushed) return;
     agent.trialFlushed = true;
+    const strict = this.strictBasics && match.strict;
+    if (strict) {
+      // Cơ bản khắt khe: đạn còn bay + viên chưa bắn đều tính là trượt và bị phạt rất nặng.
+      for (const rec of agent.shotRecords.values()) {
+        if (rec.resolved) continue;
+        rec.resolved = true;
+        agent.fitness -= STRICT_BASICS_MISS_PENALTY;
+      }
+      const unfired = Math.max(0, STRICT_BASICS_BULLETS - agent.trialShots);
+      if (unfired > 0) agent.fitness -= unfired * STRICT_BASICS_MISS_PENALTY;
+      const perfect =
+        agent.trialShots === STRICT_BASICS_BULLETS && agent.trialHits === STRICT_BASICS_BULLETS;
+      agent.stats.basicsTrials += 1;
+      if (perfect) {
+        agent.fitness += STRICT_BASICS_CLEAR_BONUS;
+        agent.stats.basicsTrialHits += 1;
+        agent.trialHit = true;
+      }
+      const parent = agent.parent;
+      if (parent) {
+        parent.fitness += agent.fitness;
+        mergeStats(parent.stats, agent.stats);
+        parent.strictCopiesDone += 1;
+        if (perfect) parent.strictCopiesHit += 1;
+        // Chỉ qua map khi CẢ 6 bản sao song song đều 5/5.
+        if (
+          parent.strictCopiesDone === BASICS_TRIALS_PER_GENOME &&
+          parent.strictCopiesHit === BASICS_TRIALS_PER_GENOME
+        ) {
+          parent.stats.strictMapClears += 1;
+          this.strictEpisodeCleared = true;
+        }
+      }
+      return;
+    }
     resolvePendingBasicsShots(agent);
     agent.stats.basicsTrials += 1;
     if (agent.trialHit) agent.stats.basicsTrialHits += 1;
@@ -1857,6 +2114,7 @@ export class Trainer {
 
   stepBasicsMatch(match, decideNow) {
     if (match.done) return false;
+    if (this.strictBasics && match.strict) return this.stepStrictBasicsMatch(match, decideNow);
     const { maze, tanks, bullets, target } = match;
     const agent = match.agents[0];
     const tank = agent.tank;
@@ -1922,6 +2180,85 @@ export class Trainer {
     );
 
     if (hitThisTick) {
+      match.done = true;
+      this.finalizeBasicsTrial(match);
+      return false;
+    }
+    return true;
+  }
+
+  /** Cơ bản khắt khe: 1 lượt = đúng 5 viên, bia không chết, kết thúc khi 5 viên đã bay xong hoặc hết giờ. */
+  stepStrictBasicsMatch(match, decideNow) {
+    if (match.done) return false;
+    const { maze, tanks, bullets, target } = match;
+    const agent = match.agents[0];
+    const tank = agent.tank;
+    if (!tank.alive) {
+      match.done = true;
+      this.finalizeBasicsTrial(match);
+      return false;
+    }
+
+    if (decideNow) {
+      this.updateDecision(agent, maze, tanks, bullets);
+      // Giữ nguyên luật Cơ bản: xe đứng yên, chỉ xoay nòng để ngắm và bắn.
+      agent.ctl.throttle = 0;
+    }
+    moveTank(tank, agent.ctl, maze, DT);
+
+    agent.stats.aliveTicks += 1;
+    agent.matchAliveTicks += 1;
+    const dist = Math.hypot(target.x - tank.x, target.y - tank.y);
+    const info = analyzeAim(maze, tank, target, dist);
+    agent.stats.aimSamples += 1;
+    agent.stats.turnAlignedSum += Math.cos(info.aimErr);
+    if (info.los) agent.stats.losTicks += 1;
+    if (info.aimErr < 0.25) {
+      agent.stats.aimTicks += 1;
+      agent.matchAimTicks += 1;
+    }
+
+    if (agent.ctl.fire) {
+      agent.noFireStreak = 0;
+      if (agent.trialShots < STRICT_BASICS_BULLETS) {
+        const bullet = tryFire(tank, bullets, maze);
+        if (bullet) {
+          registerShot(agent, bullet, dist);
+          agent.trialShots += 1;
+        }
+      }
+    } else {
+      agent.noFireStreak += 1;
+      if (agent.noFireStreak > BASICS_NO_FIRE_GRACE) {
+        agent.fitness -= BASICS_NO_FIRE_PENALTY;
+      }
+    }
+
+    stepBullets(
+      bullets,
+      tanks,
+      maze,
+      DT,
+      (victim, bullet) => {
+        if (victim.id === target.id && bullet.ownerId === tank.id) {
+          // Bia không chết: mỗi viên trúng +1, đủ 5 viên mới tính 5/5.
+          resolveStrictBasicsShot(agent, bullet.id, true);
+          agent.stats.targetsHit += 1;
+          agent.trialHits += 1;
+        } else if (victim.id === tank.id) {
+          // Tự bắn trúng mình sau khi đạn nảy: tính hụt + phạt thêm thật nặng.
+          agent.selfHits += 1;
+          resolveStrictBasicsShot(agent, bullet.id, false);
+          agent.fitness -= STRICT_BASICS_SELF_HIT_PENALTY;
+        }
+      },
+      undefined,
+      (bullet) => {
+        if (bullet.ownerId === tank.id) resolveStrictBasicsShot(agent, bullet.id, false);
+      }
+    );
+
+    if (agent.trialShots >= STRICT_BASICS_BULLETS && bullets.length === 0) {
       match.done = true;
       this.finalizeBasicsTrial(match);
       return false;
@@ -2594,6 +2931,10 @@ export class Trainer {
       level: this.level,
     };
     if (this.onSave) {
+      // Nếu episode vừa xong đã qua map, lưu map KẾ TIẾP để resume đúng map mới.
+      const savedStrictMapIndex = this.strictEpisodeCleared
+        ? (this.strictMapIndex + 1) % STRICT_BASICS_MAPS.length
+        : this.strictMapIndex;
       this.onSave({
         brain: brainData,
         abilities: { ...this.lastAbilities },
@@ -2601,6 +2942,7 @@ export class Trainer {
         generation: this.generation,
         bestFitness: Math.round(best.fitness),
         level: this.level,
+        strictMapIndex: savedStrictMapIndex,
         entry,
       });
     } else {

@@ -12,6 +12,8 @@ export const DEFAULT_PATCH_V2 = true;
 export const DEFAULT_HYBRID_ASSIST = false;
 export const DEFAULT_HYBRID_MODE = 'override';
 export const DEFAULT_NET_V2 = false;
+/** Chế độ "Cơ bản khắt khe": map dựng sẵn 1 hướng bắn trúng, 5 viên/lượt, phạt trượt rất nặng, cả 6 bản sao phải 5/5 mới qua map. */
+export const DEFAULT_STRICT_BASICS = false;
 /** Phase 3 NET_V2: các lớp ẩn mặc định của mạng lớn hơn (input 33/40 → 48 → 24 → 4 output). */
 export const DEFAULT_NET_V2_HIDDEN = [48, 24];
 

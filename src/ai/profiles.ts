@@ -2,7 +2,7 @@ import type { AvatarId, TankColorId } from '../shared/gameTypes.ts';
 import type { BrainData } from './brain.js';
 import { NeuralNet, STORAGE_KEY, LEGACY_STORAGE_KEY } from './brain.js';
 
-export type TrainMode = 'combat';
+export type TrainMode = 'combat' | 'strict';
 
 export interface TrainHistoryEntry {
   generation: number;
@@ -107,6 +107,10 @@ export interface AIProfile {
   generation: number;
   bestFitness: number;
   level: number;
+  /** Chế độ đang train gần nhất: 'combat' (thường) hoặc 'strict' (Cơ bản khắt khe). */
+  trainMode?: TrainMode;
+  /** Tiến độ map ở Cơ bản khắt khe (0-based), lưu khi resume strict. */
+  strictMapIndex?: number;
   brain: BrainData | null;
   abilities?: AIAbilityProfile;
   traitChampions?: TraitChampions;
@@ -195,6 +199,10 @@ function normalizeProfile(raw: Partial<AIProfile>): AIProfile | null {
     generation: Number.isFinite(raw.generation) ? Math.max(0, Math.floor(raw.generation as number)) : 0,
     bestFitness: Number.isFinite(raw.bestFitness) ? (raw.bestFitness as number) : 0,
     level: Number.isFinite(raw.level) ? Math.max(0, Math.floor(raw.level as number)) : 0,
+    trainMode: raw.trainMode === 'strict' ? 'strict' : 'combat',
+    strictMapIndex: Number.isFinite(raw.strictMapIndex)
+      ? Math.max(0, Math.floor(raw.strictMapIndex as number))
+      : 0,
     brain,
     abilities: sanitizeAbilities(raw.abilities),
     traitChampions,
@@ -229,6 +237,32 @@ function normalizeProfile(raw: Partial<AIProfile>): AIProfile | null {
       : [],
     createdAt: Number.isFinite(raw.createdAt) ? (raw.createdAt as number) : now,
     updatedAt: Number.isFinite(raw.updatedAt) ? (raw.updatedAt as number) : now,
+  };
+}
+
+/**
+ * Trạng thái bắt đầu train theo chế độ người dùng chọn:
+ *  - Chọn 'strict' (Cơ bản khắt khe): nếu hồ sơ chưa ở chế độ strict → đưa bộ não hiện tại về level 0,
+ *    map 0 để train Cơ bản khắt khe (giữ nguyên trọng số); nếu đang ở strict → resume đúng level/map đã lưu.
+ *  - Chọn 'combat' (thường): giữ nguyên level đã lưu, tắt strict.
+ */
+export function resolveTrainingStart(
+  profile: Pick<AIProfile, 'level' | 'trainMode' | 'strictMapIndex'>,
+  mode: TrainMode
+): { strictBasics: boolean; level: number; strictMapIndex: number; trainMode: TrainMode } {
+  const savedLevel = Math.max(0, Math.min(2, Math.floor(Number(profile.level) || 0)));
+  if (mode !== 'strict') {
+    return { strictBasics: false, level: savedLevel, strictMapIndex: 0, trainMode: 'combat' };
+  }
+  const resumeStrict = profile.trainMode === 'strict';
+  if (!resumeStrict) {
+    return { strictBasics: true, level: 0, strictMapIndex: 0, trainMode: 'strict' };
+  }
+  return {
+    strictBasics: true,
+    level: savedLevel,
+    strictMapIndex: Math.max(0, Math.floor(Number(profile.strictMapIndex) || 0)),
+    trainMode: 'strict',
   };
 }
 
@@ -300,6 +334,8 @@ export function createProfile(input: {
     generation: input.brain?.generation ?? 0,
     bestFitness: input.brain?.fitness ?? 0,
     level: input.brain?.level ?? 0,
+    trainMode: 'combat',
+    strictMapIndex: 0,
     brain: input.brain ?? null,
     abilities: emptyAbilities(),
     history: [],
@@ -345,6 +381,8 @@ export function exportProfileJSON(profile: AIProfile): string {
       generation: profile.generation,
       bestFitness: profile.bestFitness,
       level: profile.level,
+      trainMode: profile.trainMode ?? 'combat',
+      strictMapIndex: profile.strictMapIndex ?? 0,
       brain: profile.brain,
       abilities: sanitizeAbilities(profile.abilities),
       traitChampions: profile.traitChampions,
@@ -413,6 +451,10 @@ export function importProfileJSON(rawJson: string): AIProfile {
       generation: validatedBrain.generation ?? 0,
       bestFitness: validatedBrain.fitness ?? 0,
       level: validatedBrain.level ?? 0,
+      trainMode: obj.trainMode === 'strict' ? 'strict' : 'combat',
+      strictMapIndex: Number.isFinite(obj.strictMapIndex)
+        ? Math.max(0, Math.floor(obj.strictMapIndex as number))
+        : 0,
     });
     return getProfileById(profile.id) ?? profile;
   }

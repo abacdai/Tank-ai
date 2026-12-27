@@ -7,7 +7,7 @@ Game bắn xe tăng + huấn luyện AI bằng giải thuật tiến hoá (GA) t
 - `src/game/engine.ts` — lõi vật lý mê cung/xe/đạn (không sửa trong đợt nâng cấp AI).
 - `src/ai/brain.js` — mạng nơ-ron feedforward cấu hình được (`sizes`, mặc định `33 → 24 → 4`; hybrid observe dùng `40 → 24 → 4`; `NET_V2` dùng `[input, 48, 24, 4]`), `observe`/`decide`/`createPilot`, lưu/nạp brain v3 (`mr_thank_ai_brain_v3`, tự migrate từ v2).
 - `src/ai/skills.ts` — Phase 2 kỹ năng hybrid: `predictBulletPath`, `dodgeAdvice`, `leadAim`, `fireSafety` (mô phỏng đúng engine, scratch tái sử dụng).
-- `src/ai/trainer.js` — `Trainer` (3 giai đoạn Cơ bản → Tìm đường → Chiến trường), fitness, chọn lọc, HOF champion.
+- `src/ai/trainer.js` — `Trainer` (3 giai đoạn Cơ bản → Tìm đường → Chiến trường; bật `strictBasics` → chế độ "Cơ bản khắt khe"), fitness, chọn lọc, HOF champion.
 - `src/ai/config.ts` — cờ & tham số từng phase (`PATCH_V2`, `HYBRID_ASSIST`, `HYBRID_MODE`, `NET_V2`, ...).
 - `src/components/TrainScreen.tsx` — màn hình train/battle royale.
 - `scripts/train-headless.ts` — train không giao diện, checkpoint & log.
@@ -26,6 +26,7 @@ npx tsx scripts/train-headless.ts --gens 150 --seed 1337 --label phase1-s1 --pat
 npx tsx scripts/train-headless.ts --gens 150 --seed 1337 --label phase2-observe-s1 --hybrid-assist on --hybrid-mode observe --eval-every 10 --quiet
 npx tsx scripts/evaluate.ts --brain reports/checkpoints/phase2-observe-s1/gen-150.json --matches 200 --seed 20261227 --hybrid-assist on --hybrid-mode observe --no-legacy
 npx tsx scripts/train-headless.ts --gens 150 --seed 1337 --label phase3-netv2-s1 --hybrid-assist on --hybrid-mode both --net-v2 on --eval-every 10 --quiet
+npx tsx scripts/train-headless.ts --gens 150 --seed 1337 --label strict-s1 --strict-basics on --eval-every 10 --quiet
 npx tsx scripts/evaluate.ts --brain reports/checkpoints/phase3-netv2-s1/gen-150.json --matches 200 --seed 20261227 --hybrid-assist on --hybrid-mode both --no-legacy
 ```
 
@@ -50,6 +51,17 @@ npx tsx scripts/evaluate.ts --brain reports/checkpoints/phase3-netv2-s1/gen-150.
 - Tương thích: brain Phase 2 `[40, 24, 4]` và brain NET_V2 `[40, 48, 24, 4]` không chuyển đổi tự động. `adaptBrainToSizes` báo lỗi rõ (nêu cả hai kiến trúc, hướng train lại). Brain NET_V2 33 input vẫn nới 33→40 khi cần (giữ lớp ẩn 48-24). `Trainer.reset` khi resume gặp brain không tương thích → cảnh báo + train lại từ đầu (gen 1, level 0); `Trainer.inject` ném lỗi và không đổi champion.
 - `scripts/evaluate.ts` không cần cờ riêng cho NET_V2: brain tự mang `sizes`; `--net-v2 on|off` chỉ là cờ train của `scripts/train-headless.ts`.
 - Kết quả đo (200 trận/cặp, seed 20261227, `--hybrid-assist on --hybrid-mode both`, TB 4 seed; chi tiết trong `CHANGELOG.md`): NET_V2 `[40, 48, 24, 4]` **kém hơn rõ** Phase 2 `both` `[40, 24, 4]` — Win% 23.8% vs 33.0%, thắng `instinct` 20.3% vs 28.2%, thắng `chaser` 26.4% vs 32.2%, Kills/M 0.066 vs 0.132, Elo 1653 vs 1695, Passive/M 126.1 vs 59.3, Orbit/M 18.2 vs 10.1. Vì vậy cờ giữ mặc định TẮT; khuyến nghị vẫn là Phase 2 `both` với `[40, 24, 4]`. Seed 1337 kẹt ở Tìm đường (`reports/phase3-eval-netv2-stuck.json`, không tính TB); seed 1338 thay thế.
+
+## Chế độ "Cơ bản khắt khe" — `strictBasics` (mặc định tắt; `--strict-basics on`)
+
+- **Bật/tắt**: `Trainer` nhận `strictBasics` (mặc định `DEFAULT_STRICT_BASICS = false` trong `src/ai/config.ts`); `scripts/train-headless.ts` nhận `--strict-basics on|off`. Trong giao diện: `Train AI` → Hồ sơ AI → chọn **Cơ bản khắt khe** rồi bấm Train — áp dụng cho **mọi hồ sơ**, kể cả hồ sơ đã train tới Chiến trường: bộ não hiện tại được giữ nguyên trọng số và đưa về level 0 Cơ bản khắt khe (generation tiếp tục tăng), rồi đi tiếp Tìm đường → Chiến trường khi đạt. Chế độ được lưu vào hồ sơ (`trainMode`), tiến độ map được lưu (`strictMapIndex`) để resume khi mở lại; chọn **Huấn luyện thường** thì dùng level đã lưu. Tắt cờ → giai đoạn Cơ bản cũ giữ nguyên.
+- **Luật giữ như Cơ bản**: xe đứng yên, chỉ xoay nòng để ngắm và bắn bia tĩnh; không sửa `src/game/engine.ts`.
+- **Map dựng sẵn 1 đáp án** (`STRICT_BASICS_MAPS`, 6 map xếp dễ → khó): mỗi map không có đường bắn thẳng (`hasLineOfSight = false`), bắt buộc nảy tường 3–8 lần; quét vật lý 720 hướng (0.5°) cho **đúng một dải hướng bắn trúng liên tục**, rộng 1°–5.5° (khoảng cách 347–612px) — không có hướng nào khác trúng, nên bắn xoay 360°/bắn bừa gần như chắc chắn trượt. Kiểm chứng lại bằng `analyzeStrictBasicsMap(i)` (test tự động).
+- **Mỗi lượt đúng 5 viên**: `STRICT_BASICS_BULLETS = 5`; bia không chết sau khi trúng; lượt kết thúc khi đã bắn đủ 5 viên và cả 5 viên đã bay xong (hoặc hết trần 900 tick). Mỗi genome chạy **6 bản sao song song** (`BASICS_TRIALS_PER_GENOME`) trên cùng map, mỗi bản sao xuất phát ở góc ngẫu nhiên.
+- **Phạt rất nặng để bỏ bắn bừa**: mỗi viên trúng `+200`; mỗi viên trượt (hết tầm, tự bắn trúng mình, hoặc chưa kịp bắn khi hết giờ) `−400`; tự bắn trúng mình phạt thêm `−400`; trúng đủ 5/5 thưởng thêm `+600`. Lượt chỉ được tính đạt (`basicsTrialHits`) khi bắn đủ 5 viên và trúng cả 5.
+- **Chỉ qua map khi đủ điều kiện**: một genome phải có **cả 6 bản sao song song đều 5/5** trong cùng episode (`strictMapClears += 1`) thì episode kế tiếp mới sang map tiếp theo; không ai đạt thì giữ nguyên map đó. Hết 6 map thì quay vòng về map 1. Chuyển sang Tìm đường khi `≥ 40%` genome đã qua ít nhất 1 map (`passedBasics` strict).
+- **Kiểm thử & đo thử**: `npm run test:hybrid` thêm mục `testStrictBasics` — kiểm 6 map bằng vật lý (không LOS, đúng 1 dải trúng, rộng ≤ 6°, nảy ≥ 1), test brain kịch bản ngắm đúng qua map 1 sau khi cả 6 bản sao 5/5, ngắm sai không qua map và mỗi genome bị phạt ≥ 6×5×400, Cơ bản cũ không đổi khi tắt cờ, resume giữ đúng level 0. Smoke headless `--gens 30 --pop-size 16 --seed 1337 --strict-basics on`: ~1.15 s/gen, chưa qua map 0 trong 30 gen (đúng độ khó khắt khe; fitness top tăng dần từ −71.9k → −50.9k).
+- **Lưu ý**: tiến độ map (`strictMapIndex`) và chế độ (`trainMode`) được lưu vào hồ sơ qua `onSave`/`TrainScreen`; mở lại Train với **Cơ bản khắt khe** sẽ resume đúng level + map. `resolveTrainingStart(profile, mode)` quyết định trạng thái bắt đầu: chọn strict lần đầu (hồ sơ đang ở mode combat/level 2) → level 0, map 0, giữ trọng số; đang ở strict → resume level/map; chọn thường → giữ level đã lưu. Map 0 rộng 5.5° và cần cả 6 bản sao 5/5 nên có thể mất nhiều thế hệ mới qua; đây là chủ ý "vô cùng khắt khe". Sửa nhỏ `Trainer.reset`: khi `initialLevel` được truyền rõ (TrainScreen luôn truyền), level 0 được giữ nguyên lúc resume thay vì tự nhảy lên Chiến trường do `generation > 0`.
 
 ## Lưu ý khi nâng cấp từ bản cũ (Phase 1+)
 

@@ -40,6 +40,7 @@ export interface AgentStats {
   spamFlips: number;
   basicsTrials: number;
   basicsTrialHits: number;
+  strictMapClears: number;
 }
 
 export interface PrincipleScores {
@@ -63,11 +64,16 @@ export interface Agent {
   prevThrottle: number;
   matchKills: number;
   deathTick: number;
+  strictBasics: boolean;
+  strictCopiesDone: number;
+  strictCopiesHit: number;
 }
 
 export interface MatchState {
   id: number;
   stage: TrainerStage;
+  strict?: boolean;
+  mapIndex?: number;
   maze: MazeData;
   tanks: TankState[];
   bullets: BulletState[];
@@ -84,6 +90,7 @@ export interface TrainerSavePayload {
   generation: number;
   bestFitness: number;
   level: number;
+  strictMapIndex: number;
   entry: TrainHistoryEntry;
 }
 
@@ -91,8 +98,42 @@ export declare const POP_SIZE: number;
 export declare const GROUP_SIZE: number;
 export declare const EPISODES: number;
 export declare const EPISODE_TICKS: number;
+export interface StrictBasicsMapDef {
+  sc: number;
+  sr: number;
+  tc: number;
+  tr: number;
+  h: string[];
+  v: string[];
+}
+
+export interface StrictBasicsMapAnalysis {
+  index: number;
+  los: boolean;
+  runs: number;
+  hitCount: number;
+  widthDeg: number;
+  bouncesMin: number;
+  bouncesMax: number;
+  solutionAngle: number | null;
+}
+
 export declare const STAGES: TrainerStage[];
 export declare const LEVEL_NAMES: string[];
+export declare const STRICT_BASICS_BULLETS: number;
+export declare const STRICT_BASICS_MAPS: StrictBasicsMapDef[];
+export declare function getStrictBasicsMap(index: number): {
+  index: number;
+  tier: number;
+  strict: boolean;
+  maze: MazeData;
+  x: number;
+  y: number;
+  tx: number;
+  ty: number;
+  clusters: unknown[];
+};
+export declare function analyzeStrictBasicsMap(index: number): StrictBasicsMapAnalysis;
 export declare const TRAIN_MODE_LABELS: Record<TrainMode, string>;
 export declare const TRAIT_BOARDS: Record<string, (a: Agent) => number>;
 export declare const CROSSOVER_PAIRS: Array<[string, string]>;
@@ -131,6 +172,7 @@ export declare class Trainer {
     initialBrain?: NeuralNet | null;
     initialGeneration?: number;
     initialLevel?: number;
+    initialStrictMapIndex?: number;
     initialAbilities?: AIAbilityProfile | null;
     initialTraitChampions?: TraitChampions | null;
     onSave?: ((payload: TrainerSavePayload) => void) | null;
@@ -140,6 +182,7 @@ export declare class Trainer {
     hybridMode?: string;
     netV2?: boolean;
     netV2Hidden?: number[] | null;
+    strictBasics?: boolean;
   });
   popSize: number;
   fps: number;
@@ -154,6 +197,9 @@ export declare class Trainer {
   hybridMode: string;
   netV2: boolean;
   netV2Hidden: number[] | null;
+  strictBasics: boolean;
+  strictMapIndex: number;
+  readonly strictMapCount: number;
   hybrid: HybridResolution;
   netSizes: number[];
   inputs: Float32Array;
