@@ -1,0 +1,171 @@
+@import "tailwindcss";
+@import "@fontsource/chakra-petch/600.css";
+@import "@fontsource/chakra-petch/700.css";
+@import "@fontsource/plus-jakarta-sans/400.css";
+@import "@fontsource/plus-jakarta-sans/500.css";
+@import "@fontsource/plus-jakarta-sans/600.css";
+@import "@fontsource/plus-jakarta-sans/700.css";
+@import "@fontsource/jetbrains-mono/500.css";
+@import "@fontsource/jetbrains-mono/700.css";
+
+@layer base {
+  :root {
+    --font-display: 'Chakra Petch', ui-sans-serif, system-ui, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    overscroll-behavior: none;
+    font-family: var(--font-sans);
+    touch-action: manipulation;
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  *, *::before, *::after {
+    -webkit-user-select: none;
+    -moz-user-select: none;
+    -ms-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  input, textarea, [contenteditable="true"] {
+    -webkit-user-select: text;
+    -moz-user-select: text;
+    -ms-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  img, svg, canvas {
+    -webkit-user-drag: none;
+    user-drag: none;
+  }
+
+  /* Active match / fullscreen hardening: block pull-to-refresh, edge rubber-banding, and accidental browser chrome peek */
+  html.in-match-active,
+  html.in-match-active body,
+  html.in-match-active #root {
+    overscroll-behavior: none;
+    overscroll-behavior-y: none;
+    touch-action: none;
+    -webkit-overflow-scrolling: auto;
+  }
+}
+
+.font-display {
+  font-family: var(--font-display);
+}
+
+.font-mono-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes variant-shimmer {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
+@keyframes variant-particle-float {
+  0% {
+    transform: translate3d(0, 0, 0) scale(0.8);
+    opacity: 0.25;
+  }
+  35% {
+    opacity: 0.95;
+  }
+  70% {
+    transform: translate3d(8px, -4px, 0) scale(1.15);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(16px, 2px, 0) scale(0.6);
+    opacity: 0;
+  }
+}
+
+@keyframes evil-track-pulse {
+  0%, 100% {
+    box-shadow: 0 0 0 1px rgba(220, 38, 38, 0.55), 0 0 12px rgba(153, 27, 27, 0.45), inset 0 0 10px rgba(220, 38, 38, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.95), 0 0 22px rgba(220, 38, 38, 0.75), inset 0 0 16px rgba(239, 68, 68, 0.48);
+  }
+}
+
+@keyframes evil-scan {
+  0% {
+    transform: translateX(-120%) skewX(-18deg);
+  }
+  100% {
+    transform: translateX(320%) skewX(-18deg);
+  }
+}
+
+@keyframes evil-pop {
+  0% {
+    transform: scale(1) translateX(0);
+  }
+  20% {
+    transform: scale(1.03) translateX(-2px);
+  }
+  40% {
+    transform: scale(1.03) translateX(2px);
+  }
+  65% {
+    transform: scale(1.01) translateX(-1px);
+  }
+  100% {
+    transform: scale(1) translateX(0);
+  }
+}
+
+@keyframes evil-ember-rise {
+  0% {
+    transform: translate3d(0, 6px, 0) scale(0.6);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translate3d(10px, -10px, 0) scale(1.25);
+    opacity: 0;
+  }
+}
+
+.animate-variant-shimmer {
+  background-size: 220% 100%;
+  animation: variant-shimmer 4.5s ease infinite;
+}
+
+.animate-evil-pulse {
+  animation: evil-track-pulse 1.6s ease-in-out infinite;
+}
+
+.animate-evil-scan {
+  animation: evil-scan 2.2s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
+.animate-evil-pop {
+  animation: evil-pop 0.36s ease-out;
+}
+

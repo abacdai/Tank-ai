@@ -1,0 +1,4176 @@
+diff --git a/src/App.tsx b/src/App.tsx
+index 209d1ae..88ea23b 100644
+--- a/src/App.tsx
++++ b/src/App.tsx
+@@ -1,63 +1,40 @@
+ import { useCallback, useEffect, useRef, useState } from 'react';
+ import {
+   Bot,
++  Brain,
+   Gamepad2,
+   Maximize2,
+   Minimize2,
+-  Monitor,
+   Palette,
+   Pause,
+   Pencil,
+   Play,
+   RotateCcw,
+-  Smartphone,
+-  Users,
+   Volume2,
+   VolumeX,
+-  Wifi,
+ } from 'lucide-react';
+ import type {
+   AvatarId,
+   ClientInputState,
+-  ClientMessage,
+-  GameEvent,
+-  GameModeId,
+   GameWorldState,
+-  LocalDiscoveryPeer,
+-  MatchConfig,
+-  MazeThemeSelection,
+-  NetworkInfoResponse,
+-  RoomSummary,
+-  ServerMessage,
+   TankSkinId,
+ } from './shared/gameTypes.ts';
+-import {
+-  AVATAR_LIST,
+-  GAME_MODE_LABELS,
+-  MAZE_THEME_OPTIONS,
+-  TANK_SKINS,
+-} from './shared/gameTypes.ts';
+-import { createWorld } from './shared/tankEngine.ts';
+-import { HotspotLobby } from './components/HotspotLobby.tsx';
+-import {
+-  LocalMultiModal,
+-  type LocalMultiPlayerConfig,
+-} from './components/LocalMultiModal.tsx';
++import { TANK_SKINS } from './shared/gameTypes.ts';
++import { createWorld } from './game/engine.ts';
++import { installBrainConsole, loadBest, type NeuralNet } from './ai/brain.js';
++import { GameCanvas } from './components/GameCanvas.tsx';
++import { TrainScreen } from './components/TrainScreen.tsx';
++import { FpsCounter } from './components/FpsCounter.tsx';
+ import { SoloBotModal } from './components/SoloBotModal.tsx';
+ import { PlayerAvatar } from './components/PlayerAvatar.tsx';
+ import { SkinShopModal } from './components/SkinShopModal.tsx';
+-import { TankCanvas, type NetCanvasStats } from './components/TankCanvas.tsx';
+ import { MrThankLogo } from './components/TankIcon.tsx';
+ import { TankSkinBadge } from './components/TankSkinBadge.tsx';
+-import { ThroneIntroOverlay } from './components/ThroneIntroOverlay.tsx';
+ import { TouchControls } from './components/TouchControls.tsx';
+ import { VictoryTributeModal } from './components/VictoryTributeModal.tsx';
+ import { WelcomeModal } from './components/WelcomeModal.tsx';
+ import { PWAInstallButton } from './components/PWAInstallButton.tsx';
+ import { OfflineIndicator } from './components/OfflineIndicator.tsx';
+-import { SnapshotBuffer } from './net/snapshotBuffer.ts';
+-import { TankPredictor } from './net/prediction.ts';
+-import { NetImpairmentSimulator, getNetSimConfig } from './net/netSim.ts';
+ import { soundFx } from './utils/soundFx.ts';
+ import {
+   enterGameFullscreen,
+@@ -65,12 +42,7 @@ import {
+   useFullscreenState,
+ } from './utils/fullscreen.ts';
+ 
+-import { RoyaleDisplay } from './components/RoyaleDisplay.tsx';
+-import { RoyaleController } from './components/RoyaleController.tsx';
+-
+-type ScreenMode = 'TITLE_MENU' | 'HOTSPOT_LOBBY' | 'PLAYING';
+-type PlayMode = 'solo' | 'duel2p' | 'lan';
+-type RoyaleRoute = 'none' | 'picker' | 'display' | 'controller';
++type ScreenMode = 'TITLE_MENU' | 'PLAYING' | 'TRAINING';
+ 
+ const EMPTY_INPUT: ClientInputState = {
+   up: false,
+@@ -82,865 +54,161 @@ const EMPTY_INPUT: ClientInputState = {
+   joyY: 0,
+ };
+ 
++const BOT_SKINS: TankSkinId[] = [
++  'batmobile', 'f1', 'santa', 'pika_kart', 'ufo', 'ferrari', 'gundam_rx', 'nyan_car', 'thor_thunder', 'drift_jdm',
++];
++
++const KEYS: Record<string, 'up' | 'down' | 'left' | 'right' | 'fire'> = {
++  KeyW: 'up', ArrowUp: 'up',
++  KeyS: 'down', ArrowDown: 'down',
++  KeyA: 'left', ArrowLeft: 'left',
++  KeyD: 'right', ArrowRight: 'right',
++  Space: 'fire', Enter: 'fire', Slash: 'fire',
++};
++
++function readStorage(key: string, fallback: string): string {
++  try {
++    return localStorage.getItem(key) || fallback;
++  } catch {
++    return fallback;
++  }
++}
++
++function writeStorage(key: string, value: string): void {
++  try {
++    localStorage.setItem(key, value);
++  } catch {
++    // Bỏ qua lỗi lưu trữ
++  }
++}
++
++function attractWorld(): GameWorldState {
++  return createWorld(
++    [
++      { id: 'at_1', name: 'Đỏ', color: 'crimson', skinId: 'batmobile', isBot: true },
++      { id: 'at_2', name: 'Xanh', color: 'cobalt', skinId: 'lamborghini', isBot: true },
++      { id: 'at_3', name: 'Lục', color: 'emerald', skinId: 'santa', isBot: true },
++    ],
++    99
++  );
++}
++
+ export default function App() {
+   const [screen, setScreen] = useState<ScreenMode>('TITLE_MENU');
+-  const [playMode, setPlayMode] = useState<PlayMode>('solo');
+-  const [royaleRoute, setRoyaleRoute] = useState<RoyaleRoute>('none');
+-  const [royaleJoinCode, setRoyaleJoinCode] = useState<string>('');
+-  const [soloBotCount, setSoloBotCount] = useState<number>(2);
+-  const [soloGameMode, setSoloGameMode] = useState<GameModeId>('classic');
+-  const [soloTargetScore, setSoloTargetScore] = useState<number>(5);
++  const [soloBotCount, setSoloBotCount] = useState(2);
++  const [soloTargetScore, setSoloTargetScore] = useState(5);
+   const [showSoloBotModal, setShowSoloBotModal] = useState(false);
+-  const [selectedMapTheme, setSelectedMapTheme] = useState<MazeThemeSelection>('random');
+-  const [mapSelectorUnlocked, setMapSelectorUnlocked] = useState(false);
+-  const [showMapSelector, setShowMapSelector] = useState(false);
+-  const [isHoldingLogo, setIsHoldingLogo] = useState(false);
+-  const logoHoldTimerRef = useRef<number | null>(null);
++  const [showSkinShop, setShowSkinShop] = useState(false);
+   const [paused, setPaused] = useState(false);
+   const [muted, setMuted] = useState(() => soundFx.isMuted());
+   const [touchMode, setTouchMode] = useState(true);
+-  const {
+-    isFullscreen,
+-    isSupported: fullscreenSupported,
+-    toggleFullscreen,
+-  } = useFullscreenState();
++  const [matchBrain, setMatchBrain] = useState<NeuralNet | null>(null);
+   const [showScoreHud, setShowScoreHud] = useState(false);
+-  const scoreHudTimerRef = useRef<number | null>(null);
+-  const [showThroneIntro, setShowThroneIntro] = useState(false);
+-  const lastShownThroneKeyRef = useRef<string>('');
+-  const prevRoundKeyRef = useRef<string>('');
+-  const prevScoreSigRef = useRef<string>('');
+-
+-  const cancelLogoHold = useCallback(() => {
+-    if (logoHoldTimerRef.current !== null) {
+-      window.clearTimeout(logoHoldTimerRef.current);
+-      logoHoldTimerRef.current = null;
+-    }
+-    setIsHoldingLogo(false);
+-  }, []);
++  const [hudWorld, setHudWorld] = useState<GameWorldState | null>(null);
++  const { isFullscreen, isSupported: fullscreenSupported, toggleFullscreen } = useFullscreenState();
+ 
+-  const startLogoHold = useCallback(() => {
+-    if (logoHoldTimerRef.current !== null) {
+-      window.clearTimeout(logoHoldTimerRef.current);
+-    }
+-    setIsHoldingLogo(true);
+-    logoHoldTimerRef.current = window.setTimeout(() => {
+-      logoHoldTimerRef.current = null;
+-      setIsHoldingLogo(false);
+-      setMapSelectorUnlocked(true);
+-      setShowMapSelector(true);
+-      soundFx.playPickup('OVERDRIVE');
+-      try {
+-        navigator.vibrate?.(35);
+-      } catch {
+-        // ignore vibration unsupported
+-      }
+-    }, 650);
+-  }, []);
++  const [playerName, setPlayerName] = useState(() => readStorage('mr_thank_player_name', 'Chiến binh'));
++  const [avatarId, setAvatarId] = useState(() => readStorage('mr_thank_avatar_id', 'commander') as AvatarId);
++  const [skinId, setSkinId] = useState(() => readStorage('mr_thank_skin_id', 'classic') as TankSkinId);
++  const [onboarded, setOnboarded] = useState(() => readStorage('mr_thank_onboarded', '') === '1');
++  const [showWelcome, setShowWelcome] = useState(() => readStorage('mr_thank_onboarded', '') !== '1');
+ 
+-  useEffect(() => {
+-    return () => {
+-      if (logoHoldTimerRef.current !== null) {
+-        window.clearTimeout(logoHoldTimerRef.current);
+-      }
++  const worldRef = useRef<GameWorldState | null>(null);
++  if (!worldRef.current) worldRef.current = attractWorld();
++  const keyRef = useRef<ClientInputState>({ ...EMPTY_INPUT });
++  const touchRef = useRef<ClientInputState>({ ...EMPTY_INPUT });
++  const inputRef = useRef<ClientInputState>({ ...EMPTY_INPUT });
++
++  useEffect(() => installBrainConsole(), []);
++
++  const syncInput = useCallback(() => {
++    const k = keyRef.current;
++    const t = touchRef.current;
++    inputRef.current = {
++      up: k.up || t.up,
++      down: k.down || t.down,
++      left: k.left || t.left,
++      right: k.right || t.right,
++      fire: k.fire || t.fire,
++      joyX: t.joyX ?? 0,
++      joyY: t.joyY ?? 0,
+     };
+   }, []);
+ 
+-  // Player profile & cosmetic skin persisted locally
+-  const [playerName, setPlayerName] = useState<string>(() => {
+-    try {
+-      return localStorage.getItem('mr_thank_player_name') || 'Chiến binh';
+-    } catch {
+-      return 'Chiến binh';
+-    }
+-  });
+-
+-  const [avatarId, setAvatarId] = useState<AvatarId>(() => {
+-    try {
+-      return (localStorage.getItem('mr_thank_avatar_id') as AvatarId) || 'commander';
+-    } catch {
+-      return 'commander';
+-    }
+-  });
+-
+-  const [skinId, setSkinId] = useState<TankSkinId>(() => {
+-    try {
+-      return (localStorage.getItem('mr_thank_skin_id') as TankSkinId) || 'classic';
+-    } catch {
+-      return 'classic';
+-    }
+-  });
+-
+-  const [onboarded, setOnboarded] = useState<boolean>(() => {
+-    try {
+-      return localStorage.getItem('mr_thank_onboarded') === '1';
+-    } catch {
+-      return true;
+-    }
+-  });
+-
+-  const [showWelcome, setShowWelcome] = useState<boolean>(() => {
+-    try {
+-      return localStorage.getItem('mr_thank_onboarded') !== '1';
+-    } catch {
+-      return false;
+-    }
+-  });
+-
+-  const [showSkinShop, setShowSkinShop] = useState(false);
+-  const [showLocalMultiModal, setShowLocalMultiModal] = useState(false);
+-  const [editingLocalPlayerIdx, setEditingLocalPlayerIdx] = useState<number | null>(null);
+-  const [localPlayerCount, setLocalPlayerCount] = useState<2 | 3 | 4>(2);
+-  const [localPlayers, setLocalPlayers] = useState<LocalMultiPlayerConfig[]>(() => [
+-    {
+-      id: 'p1',
+-      name: (() => {
+-        try {
+-          return localStorage.getItem('mr_thank_player_name') || 'Người chơi 1';
+-        } catch {
+-          return 'Người chơi 1';
+-        }
+-      })(),
+-      color: 'crimson',
+-      team: 'red',
+-      skinId: (() => {
+-        try {
+-          return (localStorage.getItem('mr_thank_skin_id') as TankSkinId) || 'classic';
+-        } catch {
+-          return 'classic';
+-        }
+-      })(),
+-    },
+-    { id: 'p2', name: 'Người chơi 2', color: 'cobalt', team: 'blue', skinId: 'golden_tank' },
+-    { id: 'p3', name: 'Người chơi 3', color: 'emerald', team: 'red', skinId: 'camo_tank' },
+-    { id: 'p4', name: 'Người chơi 4', color: 'amber', team: 'blue', skinId: 'f1' },
+-  ]);
+-  const [localMultiConfig, setLocalMultiConfig] = useState<MatchConfig>({
+-    targetScore: 5,
+-    powerUpsEnabled: true,
+-    friendlyFire: true,
+-    mazeScale: 'standard',
+-    gameMode: 'classic',
+-  });
+-
+-  const handleUpdateLocalPlayer = useCallback(
+-    (idx: number, patch: Partial<LocalMultiPlayerConfig>) => {
+-      setLocalPlayers((prev) =>
+-        prev.map((p, i) => (i === idx ? { ...p, ...patch } : p))
+-      );
++  const handleTouchInputChange = useCallback(
++    (next: ClientInputState) => {
++      touchRef.current = next;
++      syncInput();
+     },
+-    []
++    [syncInput]
+   );
+ 
+-  const handlePlayerNameChange = useCallback((name: string) => {
+-    setPlayerName(name);
+-    setLocalPlayers((prev) =>
+-      prev.map((p, i) => (i === 0 ? { ...p, name } : p))
+-    );
+-    try {
+-      localStorage.setItem('mr_thank_player_name', name);
+-    } catch {
+-      // Ignore storage failure
+-    }
+-  }, []);
+-
+   const handleCompleteOnboarding = useCallback((name: string, nextAvatar: AvatarId) => {
+     setPlayerName(name);
+     setAvatarId(nextAvatar);
+-    setLocalPlayers((prev) =>
+-      prev.map((p, i) => (i === 0 ? { ...p, name } : p))
+-    );
+     setOnboarded(true);
+     setShowWelcome(false);
+-    try {
+-      localStorage.setItem('mr_thank_player_name', name);
+-      localStorage.setItem('mr_thank_avatar_id', nextAvatar);
+-      localStorage.setItem('mr_thank_onboarded', '1');
+-    } catch {
+-      // Ignore storage failure
+-    }
++    writeStorage('mr_thank_player_name', name);
++    writeStorage('mr_thank_avatar_id', nextAvatar);
++    writeStorage('mr_thank_onboarded', '1');
+   }, []);
+ 
+-  const handleSelectSkin = useCallback((nextSkin: TankSkinId) => {
+-    setSkinId(nextSkin);
+-    setLocalPlayers((prev) =>
+-      prev.map((p, i) => (i === 0 ? { ...p, skinId: nextSkin } : p))
+-    );
+-    try {
+-      localStorage.setItem('mr_thank_skin_id', nextSkin);
+-    } catch {
+-      // Ignore storage failure
+-    }
+-  }, []);
+-
+-  // Canvas & simulation refs (never cause 60fps React re-renders)
+-  const worldRef = useRef<GameWorldState | null>(null);
+-  const eventQueueRef = useRef<GameEvent[]>([]);
+-  const localInputsRef = useRef<Record<string, ClientInputState>>({});
+-  const keyInputP1Ref = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-  const keyInputP2Ref = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-  const keyInputP3Ref = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-  const keyInputP4Ref = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-  const touchInputRef = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-  const touchInputP2Ref = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-  const touchInputP3Ref = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-  const touchInputP4Ref = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-
+-  // Throttled HUD mirror of world state
+-  const [hudWorld, setHudWorld] = useState<GameWorldState | null>(null);
+-  const lastLanHudSigRef = useRef<string>('');
+-  const lastSentInputRef = useRef<{
+-    ts: number;
+-    digitalKey: string;
+-    joyX: number;
+-    joyY: number;
+-  }>({ ts: 0, digitalKey: '', joyX: 0, joyY: 0 });
+-
+-  // LAN / Hotspot WebSocket state
+-  const wsRef = useRef<WebSocket | null>(null);
+-  const pendingWsQueueRef = useRef<ClientMessage[]>([]);
+-  const playerNameRef = useRef(playerName);
+-  const avatarIdRef = useRef(avatarId);
+-  const skinIdRef = useRef(skinId);
+-  playerNameRef.current = playerName;
+-  avatarIdRef.current = avatarId;
+-  skinIdRef.current = skinId;
+-
+-  const [wsConnected, setWsConnected] = useState(false);
+-  const [networkInfo, setNetworkInfo] = useState<NetworkInfoResponse | null>(null);
+-  const [rooms, setRooms] = useState<RoomSummary[]>([]);
+-  const [peers, setPeers] = useState<LocalDiscoveryPeer[]>([]);
+-  const [currentRoom, setCurrentRoom] = useState<RoomSummary | null>(null);
+-  const [myPlayerId, setMyPlayerId] = useState<string | null>(null);
+-  const myPlayerIdRef = useRef<string | null>(null);
+-  const [lobbyError, setLobbyError] = useState<string | null>(null);
+-  const pendingAutoJoinRef = useRef<string | null>(null);
+-  const seqRef = useRef(0);
+-  const latestLanInputRef = useRef<ClientInputState>({ ...EMPTY_INPUT });
+-  const idleResendLeftRef = useRef(0);
+-
+-  const netSimConfigRef = useRef(getNetSimConfig());
+-  const netSimRef = useRef(new NetImpairmentSimulator(netSimConfigRef.current));
+-  const snapshotBufferRef = useRef<SnapshotBuffer | null>(new SnapshotBuffer());
+-  const predictorRef = useRef<TankPredictor | null>(new TankPredictor());
+-  const netDebugStatsRef = useRef<NetCanvasStats>({
+-    interpDelayMs: 100,
+-    bufferSize: 0,
+-    predErrorPx: 0,
+-    pingMs: 0,
+-  });
+-  const [pingMs, setPingMs] = useState<number | null>(null);
+-  const [debugHud, setDebugHud] = useState<NetCanvasStats>({
+-    interpDelayMs: 100,
+-    bufferSize: 0,
+-    predErrorPx: 0,
+-    pingMs: 0,
+-  });
+-
+-  const [viewportSize, setViewportSize] = useState(() => ({
+-    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+-    h: typeof window !== 'undefined' ? window.innerHeight : 720,
+-  }));
+-
+-  useEffect(() => {
+-    const updateSize = () => {
+-      setViewportSize({ w: window.innerWidth, h: window.innerHeight });
+-    };
+-    window.addEventListener('resize', updateSize);
+-    window.addEventListener('orientationchange', updateSize);
+-    return () => {
+-      window.removeEventListener('resize', updateSize);
+-      window.removeEventListener('orientationchange', updateSize);
+-    };
++  const handleSelectSkin = useCallback((next: TankSkinId) => {
++    setSkinId(next);
++    writeStorage('mr_thank_skin_id', next);
+   }, []);
+ 
+-  // Auto-lock hardware orientation to landscape, harden fullscreen against notification/chrome peeks when entering match
+-  useEffect(() => {
+-    const orientation = (window.screen as Screen & {
+-      orientation?: ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void };
+-    })?.orientation;
+-
+-    document.documentElement.classList.toggle('in-match-active', screen === 'PLAYING');
+-
+-    if (screen === 'PLAYING') {
+-      const isCoarse = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
+-      if (isCoarse) {
+-        void enterGameFullscreen();
+-      }
+-      if (orientation?.lock) {
+-        void orientation.lock('landscape').catch(() => {});
+-      }
+-    } else {
+-      if (orientation?.unlock) {
+-        try {
+-          orientation.unlock();
+-        } catch {
+-          // Ignore unsupported unlock
+-        }
+-      }
+-      void exitGameFullscreen();
+-    }
+-
+-    return () => {
+-      document.documentElement.classList.remove('in-match-active');
+-    };
+-  }, [screen]);
+-
+-  const isAutoRotatedLandscape =
+-    screen === 'PLAYING' && viewportSize.h > viewportSize.w && viewportSize.w < 900;
+-
+-  // Initialize Attract Mode world on Title Screen
+-  const initAttractWorld = useCallback(() => {
+-    const attract = createWorld(
++  /** "Chơi với Bot": tự nạp bộ não tốt nhất; chưa train thì dùng bot mặc định. */
++  const startSoloMatch = useCallback(() => {
++    const brain = loadBest()?.brain ?? null;
++    setMatchBrain(brain);
++    const world = createWorld(
+       [
+-        { id: 'at_1', name: 'Đỏ', color: 'crimson', skinId: 'batmobile', isBot: true, botDifficulty: 'hard' },
+-        { id: 'at_2', name: 'Xanh', color: 'cobalt', skinId: 'lamborghini', isBot: true, botDifficulty: 'hard' },
+-        { id: 'at_3', name: 'Lục', color: 'emerald', skinId: 'santa', isBot: true, botDifficulty: 'normal' },
+-      ],
+-      {
+-        targetScore: 99,
+-        powerUpsEnabled: true,
+-        friendlyFire: true,
+-        mazeScale: 'standard',
+-        mapTheme: 'classic',
+-      },
+-      1
+-    );
+-    worldRef.current = attract;
+-    eventQueueRef.current = [];
+-  }, []);
+-
+-  useEffect(() => {
+-    initAttractWorld();
+-    // Check URL query params for Royale (?royale_display=1 or ?royale=XXXX) or legacy LAN ?room=XXXX
+-    if (typeof window !== 'undefined') {
+-      const params = new URLSearchParams(window.location.search);
+-      if (params.get('royale_display') === '1') {
+-        setRoyaleRoute('display');
+-        return;
+-      }
+-      const royaleCode = params.get('royale');
+-      if (royaleCode) {
+-        setRoyaleJoinCode(royaleCode.trim().toUpperCase());
+-        setRoyaleRoute('controller');
+-        return;
+-      }
+-      const roomCode = params.get('room');
+-      if (roomCode) {
+-        pendingAutoJoinRef.current = roomCode;
+-        setScreen('HOTSPOT_LOBBY');
+-      }
+-    }
+-  // eslint-disable-next-line react-hooks/exhaustive-deps
+-  }, [initAttractWorld]);
+-
+-  const sendWs = useCallback((msg: ClientMessage) => {
+-    const ws = wsRef.current;
+-    if (ws && ws.readyState === WebSocket.OPEN) {
+-      if ((msg.type === 'input:update' || msg.type === 'ping') && netSimRef.current.isActive) {
+-        const allowDrop = msg.type === 'input:update';
+-        netSimRef.current.schedule(allowDrop, () => {
+-          const currentWs = wsRef.current;
+-          if (currentWs && currentWs.readyState === WebSocket.OPEN) {
+-            currentWs.send(JSON.stringify(msg));
+-          }
+-        });
+-        return;
+-      }
+-      ws.send(JSON.stringify(msg));
+-      return;
+-    }
+-    if (msg.type !== 'input:update' && msg.type !== 'ping') {
+-      pendingWsQueueRef.current.push(msg);
+-      if (!ws || ws.readyState === WebSocket.CLOSED) {
+-        setLobbyError('Chưa kết nối được máy chủ phòng chơi. Vui lòng kiểm tra Wi-Fi / Internet rồi thử lại...');
+-      }
+-    }
+-  }, []);
+-
+-  const fetchNetworkInfo = useCallback(async () => {
+-    try {
+-      const res = await fetch('/api/network-info');
+-      if (res.ok) {
+-        const data = (await res.json()) as NetworkInfoResponse;
+-        setNetworkInfo(data);
+-        setPeers(data.discoveredPeers ?? []);
+-      }
+-    } catch {
+-      // Ignore transient network errors
+-    }
+-  }, []);
+-
+-  const wantsLanWs =
+-    screen === 'HOTSPOT_LOBBY' || (screen === 'PLAYING' && playMode === 'lan');
+-
+-  // Connect WebSocket when entering Hotspot Lobby or playing LAN
+-  useEffect(() => {
+-    if (!wantsLanWs) {
+-      return;
+-    }
+-
+-    void fetchNetworkInfo();
+-    const netInterval = setInterval(() => {
+-      void fetchNetworkInfo();
+-    }, 4500);
+-
+-    let closedByEffect = false;
+-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+-    let pingInterval: ReturnType<typeof setInterval> | null = null;
+-
+-    const handleServerMessage = (msg: ServerMessage) => {
+-      if (msg.type === 'pong') {
+-        const rtt = Math.max(0, performance.now() - msg.ts);
+-        const prev = netDebugStatsRef.current.pingMs;
+-        const smoothed = prev > 0 ? prev * 0.7 + rtt * 0.3 : rtt;
+-        netDebugStatsRef.current.pingMs = smoothed;
+-        setPingMs(Math.round(smoothed));
+-      } else if (msg.type === 'rooms:list') {
+-        setRooms(msg.rooms);
+-        setPeers(msg.peers);
+-      } else if (msg.type === 'room:joined') {
+-        setCurrentRoom(msg.room);
+-        setMyPlayerId(msg.playerId);
+-        myPlayerIdRef.current = msg.playerId;
+-        worldRef.current = msg.world;
+-        snapshotBufferRef.current?.clear();
+-        predictorRef.current?.reset();
+-        if (msg.world.phase !== 'WAITING') {
+-          predictorRef.current?.reconcile(msg.world, msg.playerId);
+-        }
+-        lastLanHudSigRef.current = '';
+-        setHudWorld(msg.world);
+-        setLobbyError(null);
+-        if (msg.world.phase !== 'WAITING') {
+-          setPlayMode('lan');
+-          setPaused(false);
+-          setScreen('PLAYING');
+-        }
+-      } else if (msg.type === 'room:updated') {
+-        setCurrentRoom(msg.room);
+-      } else if (msg.type === 'room:redirect') {
+-        window.location.assign(msg.url);
+-      } else if (msg.type === 'room:left') {
+-        setCurrentRoom(null);
+-        setMyPlayerId(null);
+-        myPlayerIdRef.current = null;
+-        snapshotBufferRef.current?.clear();
+-        predictorRef.current?.reset();
+-        setPingMs(null);
+-        lastLanHudSigRef.current = '';
+-        setScreen('HOTSPOT_LOBBY');
+-      } else if (msg.type === 'room:error') {
+-        setLobbyError(msg.message);
+-      } else if (msg.type === 'world:snapshot') {
+-        const prevWorld = worldRef.current;
+-        const prevMaze = prevWorld?.maze;
+-        const nextWorld: GameWorldState | null = msg.world.maze
+-          ? (msg.world as GameWorldState)
+-          : prevMaze
+-            ? { ...msg.world, maze: prevMaze }
+-            : null;
+-        if (!nextWorld) return;
+-
+-        if (prevWorld && nextWorld.tick < prevWorld.tick) {
+-          snapshotBufferRef.current?.clear();
+-          predictorRef.current?.reset();
+-          seqRef.current = 0;
+-        }
+-        worldRef.current = nextWorld;
+-        snapshotBufferRef.current?.push(
+-          nextWorld,
+-          msg.serverTime ?? Date.now(),
+-          performance.now(),
+-          msg.lastProcessedSeq
+-        );
+-        const selfId = myPlayerIdRef.current;
+-        if (selfId) {
+-          predictorRef.current?.reconcile(
+-            nextWorld,
+-            selfId,
+-            msg.lastProcessedSeq?.[selfId]
+-          );
+-        }
+-
+-        if (msg.events.length > 0) {
+-          eventQueueRef.current.push(...msg.events);
+-        }
+-
+-        const teamSig = nextWorld.teamScores
+-          ? `${nextWorld.teamScores.red}:${nextWorld.teamScores.blue}`
+-          : '';
+-        const hudSig = `${nextWorld.roundNumber}|${nextWorld.phase}|${nextWorld.gameMode}|${teamSig}|${nextWorld.tanks
+-          .map(
+-            (t) =>
+-              `${t.id}:${t.score}:${t.alive ? 1 : 0}:${t.activePowerUp ?? ''}:${t.hasShield ? 1 : 0}`
+-          )
+-          .join(',')}`;
+-        if (hudSig !== lastLanHudSigRef.current) {
+-          lastLanHudSigRef.current = hudSig;
+-          setHudWorld(nextWorld);
+-        }
+-
+-        setPlayMode('lan');
+-        setScreen((prev) => {
+-          if (prev === 'HOTSPOT_LOBBY') {
+-            keyInputP1Ref.current = { ...EMPTY_INPUT };
+-            keyInputP2Ref.current = { ...EMPTY_INPUT };
+-            touchInputRef.current = { ...EMPTY_INPUT };
+-            touchInputP2Ref.current = { ...EMPTY_INPUT };
+-            latestLanInputRef.current = { ...EMPTY_INPUT };
+-            lastSentInputRef.current = { ts: 0, digitalKey: '', joyX: 0, joyY: 0 };
+-            setPaused(false);
+-            return 'PLAYING';
+-          }
+-          return prev;
+-        });
+-      }
+-    };
+-
+-    const connect = () => {
+-      if (closedByEffect) return;
+-      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+-      const ws = new WebSocket(`${proto}//${window.location.host}/ws`);
+-      wsRef.current = ws;
+-
+-      ws.onopen = () => {
+-        setWsConnected(true);
+-        setLobbyError(null);
+-        ws.send(JSON.stringify({ type: 'rooms:subscribe' } satisfies ClientMessage));
+-
+-        // Initial RTT ping sample
+-        sendWs({ type: 'ping', ts: performance.now() });
+-
+-        if (pendingWsQueueRef.current.length > 0) {
+-          const queued = pendingWsQueueRef.current.splice(0, pendingWsQueueRef.current.length);
+-          for (const qMsg of queued) {
+-            ws.send(JSON.stringify(qMsg));
+-          }
+-        }
+-
+-        if (pendingAutoJoinRef.current) {
+-          const code = pendingAutoJoinRef.current;
+-          pendingAutoJoinRef.current = null;
+-          ws.send(
+-            JSON.stringify({
+-              type: 'room:join',
+-              roomCode: code,
+-              playerName: playerNameRef.current,
+-              avatarId: avatarIdRef.current,
+-              skinId: skinIdRef.current,
+-            } satisfies ClientMessage)
+-          );
+-        }
+-      };
+-
+-      ws.onmessage = (event) => {
+-        let msg: ServerMessage;
+-        try {
+-          msg = JSON.parse(String(event.data)) as ServerMessage;
+-        } catch {
+-          return;
+-        }
+-
+-        if (
+-          (msg.type === 'world:snapshot' || msg.type === 'pong') &&
+-          netSimRef.current.isActive
+-        ) {
+-          const allowDrop = msg.type === 'world:snapshot';
+-          netSimRef.current.schedule(allowDrop, () => {
+-            if (!closedByEffect) handleServerMessage(msg);
+-          });
+-          return;
+-        }
+-
+-        handleServerMessage(msg);
+-      };
+-
+-      ws.onclose = () => {
+-        setWsConnected(false);
+-        if (!closedByEffect) {
+-          reconnectTimer = setTimeout(connect, 1500);
+-        }
+-      };
+-    };
+-
+-    connect();
+-    pingInterval = setInterval(() => {
+-      if (wsRef.current?.readyState === WebSocket.OPEN) {
+-        sendWs({ type: 'ping', ts: performance.now() });
+-      }
+-    }, 1000);
+-
+-    return () => {
+-      closedByEffect = true;
+-      clearInterval(netInterval);
+-      if (pingInterval) clearInterval(pingInterval);
+-      if (reconnectTimer) clearTimeout(reconnectTimer);
+-      netSimRef.current.dispose();
+-      if (wsRef.current) {
+-        wsRef.current.close();
+-        wsRef.current = null;
+-      }
+-      setWsConnected(false);
+-    };
+-  }, [wantsLanWs, fetchNetworkInfo, sendWs]);
+-
+-  // Start Solo vs Bots
+-  const startSoloMatch = useCallback(
+-    (botCount = soloBotCount, modeOverride = soloGameMode, scoreOverride = soloTargetScore) => {
+-      const botPool: TankSkinId[] = [
+-        'batmobile',
+-        'f1',
+-        'santa',
+-        'pika_kart',
+-        'ufo',
+-        'ferrari',
+-        'gundam_rx',
+-        'nyan_car',
+-        'thor_thunder',
+-        'drift_jdm',
+-      ];
+-      const isTeamMode = modeOverride === 'ctf' || modeOverride === 'tdm';
+-      const seeds = [
+-        {
+-          id: 'p1',
+-          name: playerName.trim() || 'Bạn',
+-          team: isTeamMode ? ('red' as const) : undefined,
+-          avatarId,
+-          skinId,
+-          isBot: false,
+-        },
+-        ...Array.from({ length: botCount }, (_, idx) => ({
+-          id: `bot_${idx + 1}`,
+-          name: `Bot ${idx + 1}`,
+-          team: isTeamMode ? ((idx % 2 === 1 ? 'red' : 'blue') as 'red' | 'blue') : undefined,
+-          skinId: botPool[(idx * 2 + Math.floor(Math.random() * 2)) % botPool.length],
++        { id: 'p1', name: playerName.trim() || 'Bạn', avatarId, skinId, isBot: false },
++        ...Array.from({ length: soloBotCount }, (_, i) => ({
++          id: `bot_${i + 1}`,
++          name: brain ? `Bot AI ${i + 1}` : `Bot ${i + 1}`,
++          skinId: BOT_SKINS[(i * 2 + Math.floor(Math.random() * 2)) % BOT_SKINS.length],
+           isBot: true,
+-          botDifficulty: (idx === 0 ? 'hard' : 'normal') as 'hard' | 'normal',
+         })),
+-      ];
+-      const world = createWorld(
+-        seeds,
+-        {
+-          targetScore: scoreOverride,
+-          powerUpsEnabled: true,
+-          friendlyFire: true,
+-          mazeScale: botCount >= 3 ? 'large' : 'standard',
+-          gameMode: modeOverride,
+-          mapTheme: selectedMapTheme,
+-        },
+-        1
+-      );
+-      worldRef.current = world;
+-      eventQueueRef.current = [];
+-      localInputsRef.current = {};
+-      touchInputRef.current = { ...EMPTY_INPUT };
+-      touchInputP2Ref.current = { ...EMPTY_INPUT };
+-      setHudWorld(world);
+-      setPlayMode('solo');
+-      setShowSoloBotModal(false);
+-      setPaused(false);
+-      lastShownThroneKeyRef.current = '';
+-      setShowThroneIntro(false);
+-      setScreen('PLAYING');
+-    },
+-    [soloBotCount, soloGameMode, soloTargetScore, selectedMapTheme, playerName, avatarId, skinId]
+-  );
+-
+-  // Start 2-4 Player Same-Device Match
+-  const startLocalMultiMatch = useCallback(() => {
+-    const activePlayers = localPlayers.slice(0, localPlayerCount);
+-    const activeMode = localMultiConfig.gameMode ?? 'classic';
+-    const isTeamMode = activeMode === 'ctf' || activeMode === 'tdm';
+-    const seeds = activePlayers.map((p, idx) => ({
+-      id: p.id,
+-      name: p.name.trim() || `Người chơi ${idx + 1}`,
+-      color: p.color,
+-      team: isTeamMode ? p.team : undefined,
+-      avatarId: idx === 0 ? avatarId : undefined,
+-      skinId: p.skinId,
+-      isBot: false,
+-    }));
+-    const world = createWorld(
+-      seeds,
+-      {
+-        ...localMultiConfig,
+-        mapTheme: localMultiConfig.mapTheme ?? selectedMapTheme,
+-      },
+-      1
++      ],
++      soloTargetScore
+     );
+     worldRef.current = world;
+-    eventQueueRef.current = [];
+-    localInputsRef.current = {};
+-    keyInputP1Ref.current = { ...EMPTY_INPUT };
+-    keyInputP2Ref.current = { ...EMPTY_INPUT };
+-    keyInputP3Ref.current = { ...EMPTY_INPUT };
+-    keyInputP4Ref.current = { ...EMPTY_INPUT };
+-    touchInputRef.current = { ...EMPTY_INPUT };
+-    touchInputP2Ref.current = { ...EMPTY_INPUT };
+-    touchInputP3Ref.current = { ...EMPTY_INPUT };
+-    touchInputP4Ref.current = { ...EMPTY_INPUT };
++    keyRef.current = { ...EMPTY_INPUT };
++    touchRef.current = { ...EMPTY_INPUT };
++    syncInput();
+     setHudWorld(world);
+-    setPlayMode('duel2p');
+-    setShowLocalMultiModal(false);
+-    setEditingLocalPlayerIdx(null);
++    setShowSoloBotModal(false);
+     setPaused(false);
+-    lastShownThroneKeyRef.current = '';
+-    setShowThroneIntro(false);
+     setScreen('PLAYING');
+-  }, [localPlayers, localPlayerCount, localMultiConfig, selectedMapTheme, avatarId]);
+-
+-  const syncMergedInputs = useCallback(() => {
+-    const p1: ClientInputState = {
+-      up: keyInputP1Ref.current.up || touchInputRef.current.up,
+-      down: keyInputP1Ref.current.down || touchInputRef.current.down,
+-      left: keyInputP1Ref.current.left || touchInputRef.current.left,
+-      right: keyInputP1Ref.current.right || touchInputRef.current.right,
+-      fire: keyInputP1Ref.current.fire || touchInputRef.current.fire,
+-      joyX: touchInputRef.current.joyX ?? 0,
+-      joyY: touchInputRef.current.joyY ?? 0,
+-    };
+-
+-    if (playMode === 'solo') {
+-      // Allow Arrow keys + Enter in Solo mode as well!
+-      p1.up = p1.up || keyInputP2Ref.current.up;
+-      p1.down = p1.down || keyInputP2Ref.current.down;
+-      p1.left = p1.left || keyInputP2Ref.current.left;
+-      p1.right = p1.right || keyInputP2Ref.current.right;
+-      p1.fire = p1.fire || keyInputP2Ref.current.fire;
+-      localInputsRef.current = { p1 };
+-    } else if (playMode === 'duel2p') {
+-      const p2: ClientInputState = {
+-        up: keyInputP2Ref.current.up || touchInputP2Ref.current.up,
+-        down: keyInputP2Ref.current.down || touchInputP2Ref.current.down,
+-        left: keyInputP2Ref.current.left || touchInputP2Ref.current.left,
+-        right: keyInputP2Ref.current.right || touchInputP2Ref.current.right,
+-        fire: keyInputP2Ref.current.fire || touchInputP2Ref.current.fire,
+-        joyX: touchInputP2Ref.current.joyX ?? 0,
+-        joyY: touchInputP2Ref.current.joyY ?? 0,
+-      };
+-      const merged: Record<string, ClientInputState> = { p1, p2 };
+-      if (localPlayerCount >= 3) {
+-        merged.p3 = {
+-          up: keyInputP3Ref.current.up || touchInputP3Ref.current.up,
+-          down: keyInputP3Ref.current.down || touchInputP3Ref.current.down,
+-          left: keyInputP3Ref.current.left || touchInputP3Ref.current.left,
+-          right: keyInputP3Ref.current.right || touchInputP3Ref.current.right,
+-          fire: keyInputP3Ref.current.fire || touchInputP3Ref.current.fire,
+-          joyX: touchInputP3Ref.current.joyX ?? 0,
+-          joyY: touchInputP3Ref.current.joyY ?? 0,
+-        };
+-      }
+-      if (localPlayerCount >= 4) {
+-        merged.p4 = {
+-          up: keyInputP4Ref.current.up || touchInputP4Ref.current.up,
+-          down: keyInputP4Ref.current.down || touchInputP4Ref.current.down,
+-          left: keyInputP4Ref.current.left || touchInputP4Ref.current.left,
+-          right: keyInputP4Ref.current.right || touchInputP4Ref.current.right,
+-          fire: keyInputP4Ref.current.fire || touchInputP4Ref.current.fire,
+-          joyX: touchInputP4Ref.current.joyX ?? 0,
+-          joyY: touchInputP4Ref.current.joyY ?? 0,
+-        };
+-      }
+-      localInputsRef.current = merged;
+-    } else if (playMode === 'lan') {
+-      p1.up = p1.up || keyInputP2Ref.current.up;
+-      p1.down = p1.down || keyInputP2Ref.current.down;
+-      p1.left = p1.left || keyInputP2Ref.current.left;
+-      p1.right = p1.right || keyInputP2Ref.current.right;
+-      p1.fire = p1.fire || keyInputP2Ref.current.fire;
+-      latestLanInputRef.current = p1;
+-      if (myPlayerIdRef.current) {
+-        localInputsRef.current[myPlayerIdRef.current] = p1;
+-        localInputsRef.current.p1 = p1;
+-      } else {
+-        localInputsRef.current.p1 = p1;
+-      }
+-
+-      const digitalKey = `${p1.up ? 1 : 0}${p1.down ? 1 : 0}${p1.left ? 1 : 0}${p1.right ? 1 : 0}${p1.fire ? 1 : 0}`;
+-      const joyX = p1.joyX ?? 0;
+-      const joyY = p1.joyY ?? 0;
+-      const now = performance.now();
+-      const prev = lastSentInputRef.current;
+-      const digitalChanged = digitalKey !== prev.digitalKey;
+-      const joyReset = joyX === 0 && joyY === 0 && (prev.joyX !== 0 || prev.joyY !== 0);
+-      const joyMoved = Math.abs(joyX - prev.joyX) > 0.03 || Math.abs(joyY - prev.joyY) > 0.03;
+-
+-      if (digitalChanged || joyReset || (joyMoved && now - prev.ts >= 16)) {
+-        lastSentInputRef.current = { ts: now, digitalKey, joyX, joyY };
+-        const isActive =
+-          p1.up || p1.down || p1.left || p1.right || p1.fire || Math.hypot(joyX, joyY) > 0.14;
+-        idleResendLeftRef.current = isActive ? 3 : 2;
+-        seqRef.current += 1;
+-        sendWs({ type: 'input:update', input: p1, seq: seqRef.current });
+-      }
+-    }
+-  }, [playMode, localPlayerCount, sendWs]);
+-
+-  // 30Hz LAN input keepalive while holding keys/joystick (+ trailing idle packets for packet-loss safety)
+-  useEffect(() => {
+-    if (screen !== 'PLAYING' || playMode !== 'lan' || paused) return;
++  }, [playerName, avatarId, skinId, soloBotCount, soloTargetScore, syncInput]);
+ 
+-    const timer = setInterval(() => {
+-      const inp = latestLanInputRef.current;
+-      const isActive =
+-        inp.up ||
+-        inp.down ||
+-        inp.left ||
+-        inp.right ||
+-        inp.fire ||
+-        Math.hypot(inp.joyX ?? 0, inp.joyY ?? 0) > 0.14;
+-
+-      if (isActive) {
+-        idleResendLeftRef.current = 3;
+-      } else if (idleResendLeftRef.current > 0) {
+-        idleResendLeftRef.current -= 1;
+-      } else {
+-        return;
+-      }
+-
+-      seqRef.current += 1;
+-      sendWs({ type: 'input:update', input: inp, seq: seqRef.current });
+-    }, 33);
+-
+-    return () => clearInterval(timer);
+-  }, [screen, playMode, paused, sendWs]);
+-
+-  // Throttled ?netdebug=1 telemetry HUD refresh
+-  useEffect(() => {
+-    if (!netSimConfigRef.current.debug || screen !== 'PLAYING' || playMode !== 'lan') return;
+-    const timer = setInterval(() => {
+-      setDebugHud({ ...netDebugStatsRef.current });
+-    }, 200);
+-    return () => clearInterval(timer);
+-  }, [screen, playMode]);
++  const returnToTitle = useCallback(() => {
++    setPaused(false);
++    setHudWorld(null);
++    worldRef.current = attractWorld();
++    setScreen('TITLE_MENU');
++  }, []);
+ 
+-  // Global keyboard bindings + window blur guard
+   useEffect(() => {
+-    const handleKey = (isDown: boolean) => (e: KeyboardEvent) => {
+-      // Ignore keyboard shortcuts while typing in inputs
++    const handleKey = (down: boolean) => (e: KeyboardEvent) => {
+       const tag = (e.target as HTMLElement | null)?.tagName;
+       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+-
+-      if (isDown && !e.repeat) {
++      if (down && !e.repeat) {
+         if (e.code === 'KeyM') {
+           setMuted(soundFx.toggleMute());
+           return;
+         }
+         if (e.code === 'Escape' && screen === 'PLAYING') {
+-          if (worldRef.current?.phase !== 'MATCH_END') {
+-            setPaused((p) => !p);
+-          }
++          if (worldRef.current?.phase !== 'MATCH_END') setPaused((p) => !p);
+           return;
+         }
+         if (
+           screen === 'TITLE_MENU' &&
+           !showWelcome &&
+           !showSkinShop &&
+-          !showLocalMultiModal &&
+           !showSoloBotModal &&
+-          royaleRoute === 'none' &&
+-          editingLocalPlayerIdx === null &&
+           (e.code === 'Enter' || e.code === 'Space')
+         ) {
+           e.preventDefault();
+@@ -948,126 +216,19 @@ export default function App() {
+           return;
+         }
+       }
+-
+-      if (screen !== 'PLAYING' || paused) return;
+-
+-      let changed = false;
+-      type BooleanInputKey = 'up' | 'down' | 'left' | 'right' | 'fire';
+-      const setP1 = (key: BooleanInputKey) => {
+-        if (keyInputP1Ref.current[key] !== isDown) {
+-          keyInputP1Ref.current[key] = isDown;
+-          changed = true;
+-        }
+-      };
+-      const setP2 = (key: BooleanInputKey) => {
+-        if (keyInputP2Ref.current[key] !== isDown) {
+-          keyInputP2Ref.current[key] = isDown;
+-          changed = true;
+-        }
+-      };
+-      const setP3 = (key: BooleanInputKey) => {
+-        if (keyInputP3Ref.current[key] !== isDown) {
+-          keyInputP3Ref.current[key] = isDown;
+-          changed = true;
+-        }
+-      };
+-      const setP4 = (key: BooleanInputKey) => {
+-        if (keyInputP4Ref.current[key] !== isDown) {
+-          keyInputP4Ref.current[key] = isDown;
+-          changed = true;
+-        }
+-      };
+-
+-      switch (e.code) {
+-        case 'KeyW':
+-          setP1('up');
+-          break;
+-        case 'KeyS':
+-          setP1('down');
+-          break;
+-        case 'KeyA':
+-          setP1('left');
+-          break;
+-        case 'KeyD':
+-          setP1('right');
+-          break;
+-        case 'Space':
+-          e.preventDefault();
+-          setP1('fire');
+-          break;
+-        case 'ArrowUp':
+-          e.preventDefault();
+-          setP2('up');
+-          break;
+-        case 'ArrowDown':
+-          e.preventDefault();
+-          setP2('down');
+-          break;
+-        case 'ArrowLeft':
+-          e.preventDefault();
+-          setP2('left');
+-          break;
+-        case 'ArrowRight':
+-          e.preventDefault();
+-          setP2('right');
+-          break;
+-        case 'Enter':
+-        case 'Slash':
+-          setP2('fire');
+-          break;
+-        case 'KeyI':
+-          setP3('up');
+-          break;
+-        case 'KeyK':
+-          setP3('down');
+-          break;
+-        case 'KeyJ':
+-          setP3('left');
+-          break;
+-        case 'KeyL':
+-          setP3('right');
+-          break;
+-        case 'KeyO':
+-        case 'KeyU':
+-          setP3('fire');
+-          break;
+-        case 'KeyT':
+-          setP4('up');
+-          break;
+-        case 'KeyG':
+-          setP4('down');
+-          break;
+-        case 'KeyF':
+-          setP4('left');
+-          break;
+-        case 'KeyH':
+-          setP4('right');
+-          break;
+-        case 'KeyY':
+-        case 'KeyR':
+-          setP4('fire');
+-          break;
+-      }
+-
+-      if (changed) {
+-        syncMergedInputs();
+-      }
++      const key = KEYS[e.code];
++      if (!key || screen !== 'PLAYING' || paused) return;
++      e.preventDefault();
++      keyRef.current[key] = down;
++      syncInput();
+     };
+-
+     const onKeyDown = handleKey(true);
+     const onKeyUp = handleKey(false);
+     const onBlur = () => {
+-      keyInputP1Ref.current = { ...EMPTY_INPUT };
+-      keyInputP2Ref.current = { ...EMPTY_INPUT };
+-      keyInputP3Ref.current = { ...EMPTY_INPUT };
+-      keyInputP4Ref.current = { ...EMPTY_INPUT };
+-      touchInputRef.current = { ...EMPTY_INPUT };
+-      touchInputP2Ref.current = { ...EMPTY_INPUT };
+-      touchInputP3Ref.current = { ...EMPTY_INPUT };
+-      touchInputP4Ref.current = { ...EMPTY_INPUT };
+-      syncMergedInputs();
++      keyRef.current = { ...EMPTY_INPUT };
++      touchRef.current = { ...EMPTY_INPUT };
++      syncInput();
+     };
+-
+     window.addEventListener('keydown', onKeyDown);
+     window.addEventListener('keyup', onKeyUp);
+     window.addEventListener('blur', onBlur);
+@@ -1076,193 +237,71 @@ export default function App() {
+       window.removeEventListener('keyup', onKeyUp);
+       window.removeEventListener('blur', onBlur);
+     };
+-  }, [
+-    screen,
+-    paused,
+-    showWelcome,
+-    showSkinShop,
+-    showLocalMultiModal,
+-    showSoloBotModal,
+-    royaleRoute,
+-    editingLocalPlayerIdx,
+-    startSoloMatch,
+-    syncMergedInputs,
+-  ]);
+-
+-  const handleTouchInputChange = useCallback(
+-    (next: ClientInputState) => {
+-      touchInputRef.current = next;
+-      syncMergedInputs();
+-    },
+-    [syncMergedInputs]
+-  );
+-
+-  const handleTouchP2InputChange = useCallback(
+-    (next: ClientInputState) => {
+-      touchInputP2Ref.current = next;
+-      syncMergedInputs();
+-    },
+-    [syncMergedInputs]
+-  );
+-
+-  const handleTouchP3InputChange = useCallback(
+-    (next: ClientInputState) => {
+-      touchInputP3Ref.current = next;
+-      syncMergedInputs();
+-    },
+-    [syncMergedInputs]
+-  );
+-
+-  const handleTouchP4InputChange = useCallback(
+-    (next: ClientInputState) => {
+-      touchInputP4Ref.current = next;
+-      syncMergedInputs();
+-    },
+-    [syncMergedInputs]
+-  );
+-
+-  const returnToTitle = useCallback(() => {
+-    if (playMode === 'lan') {
+-      sendWs({ type: 'room:leave' });
+-      setCurrentRoom(null);
+-      setMyPlayerId(null);
+-      myPlayerIdRef.current = null;
+-      snapshotBufferRef.current?.clear();
+-      predictorRef.current?.reset();
+-      setPingMs(null);
+-    }
+-    setPaused(false);
+-    lastShownThroneKeyRef.current = '';
+-    setShowThroneIntro(false);
+-    initAttractWorld();
+-    setScreen('TITLE_MENU');
+-  }, [playMode, sendWs, initAttractWorld]);
++  }, [screen, paused, showWelcome, showSkinShop, showSoloBotModal, startSoloMatch, syncInput]);
+ 
+-  const returnToLobby = useCallback(() => {
+-    lastShownThroneKeyRef.current = '';
+-    setShowThroneIntro(false);
+-    if (playMode === 'lan') {
+-      sendWs({ type: 'room:leave' });
+-      setCurrentRoom(null);
+-      setMyPlayerId(null);
+-      myPlayerIdRef.current = null;
+-      snapshotBufferRef.current?.clear();
+-      predictorRef.current?.reset();
+-      setPingMs(null);
+-      setPaused(false);
+-      setScreen('HOTSPOT_LOBBY');
+-    } else {
+-      returnToTitle();
+-    }
+-  }, [playMode, sendWs, returnToTitle]);
+-
+-  const isLanHost =
+-    playMode === 'lan' &&
+-    (currentRoom?.players.some((p) => p.id === myPlayerId && p.isHost) ?? false);
++  const [viewportSize, setViewportSize] = useState(() => ({ w: window.innerWidth, h: window.innerHeight }));
++  useEffect(() => {
++    const update = () => setViewportSize({ w: window.innerWidth, h: window.innerHeight });
++    window.addEventListener('resize', update);
++    window.addEventListener('orientationchange', update);
++    return () => {
++      window.removeEventListener('resize', update);
++      window.removeEventListener('orientationchange', update);
++    };
++  }, []);
+ 
+-  const predict = playMode === 'lan';
+-  const focusTankId = playMode === 'lan' ? myPlayerId : playMode === 'solo' ? 'p1' : null;
++  // Auto-lock hardware orientation to landscape, harden fullscreen against notification/chrome peeks when entering match
++  useEffect(() => {
++    const orientation = (window.screen as Screen & {
++      orientation?: ScreenOrientation & { lock?: (o: string) => Promise<void>; unlock?: () => void };
++    })?.orientation;
+ 
+-  const activeSkinMeta = TANK_SKINS.find((s) => s.id === skinId) ?? TANK_SKINS[0];
+-  const isLocalMultiTouch = playMode === 'duel2p' && localPlayerCount >= 2 && touchMode;
+-  const isCompactTopBar = isLocalMultiTouch;
++    document.documentElement.classList.toggle('in-match-active', screen === 'PLAYING');
+ 
+-  // Trigger explosive Throne ("CÂN HẾT") intro animation once per Throne round
+-  useEffect(() => {
+-    if (screen !== 'PLAYING' || !hudWorld || hudWorld.phase !== 'PLAYING') {
+-      if (showThroneIntro) {
+-        setShowThroneIntro(false);
++    if (screen === 'PLAYING') {
++      const isCoarse = window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 900;
++      if (isCoarse) {
++        void enterGameFullscreen();
+       }
+-      return;
+-    }
+-    if (hudWorld.maze.theme !== 'throne') {
+-      if (showThroneIntro) {
+-        setShowThroneIntro(false);
++      if (orientation?.lock) {
++        void orientation.lock('landscape').catch(() => {});
+       }
+-      return;
+-    }
+-    const key = `${hudWorld.roundNumber}_${hudWorld.throneTankId ?? 'king'}_${playMode}`;
+-    if (lastShownThroneKeyRef.current !== key) {
+-      lastShownThroneKeyRef.current = key;
+-      setShowThroneIntro(true);
+-    }
+-  }, [screen, hudWorld, playMode, showThroneIntro]);
+-
+-  // Auto-hide minimal scoreboard: only show briefly at round start, when someone scores, and during ROUND_END
+-  useEffect(() => {
+-    const clearTimer = () => {
+-      if (scoreHudTimerRef.current !== null) {
+-        window.clearTimeout(scoreHudTimerRef.current);
+-        scoreHudTimerRef.current = null;
++    } else {
++      if (orientation?.unlock) {
++        try {
++          orientation.unlock();
++        } catch {
++          // Ignore unsupported unlock
++        }
+       }
+-    };
+-
+-    if (screen !== 'PLAYING' || !hudWorld) {
+-      clearTimer();
+-      prevRoundKeyRef.current = '';
+-      prevScoreSigRef.current = '';
+-      setShowScoreHud(false);
+-      return;
++      void exitGameFullscreen();
+     }
+ 
+-    const roundKey = `${playMode}:${hudWorld.roundNumber}`;
+-    const scoreSig = hudWorld.teamScores
+-      ? `T:${hudWorld.teamScores.red}:${hudWorld.teamScores.blue}`
+-      : hudWorld.tanks.map((t) => `${t.id}:${t.score}`).join(',');
+-
+-    const flashScoreboard = () => {
+-      clearTimer();
+-      setShowScoreHud(true);
+-      scoreHudTimerRef.current = window.setTimeout(() => {
+-        scoreHudTimerRef.current = null;
+-        setShowScoreHud(false);
+-      }, 3000);
++    return () => {
++      document.documentElement.classList.remove('in-match-active');
+     };
++  }, [screen]);
+ 
+-    if (hudWorld.phase === 'ROUND_END') {
+-      clearTimer();
+-      setShowScoreHud(true);
+-      prevRoundKeyRef.current = roundKey;
+-      prevScoreSigRef.current = scoreSig;
+-      return;
+-    }
++  const isAutoRotatedLandscape =
++    screen === 'PLAYING' && viewportSize.h > viewportSize.w && viewportSize.w < 900;
++
++  const activeSkinMeta = TANK_SKINS.find((s) => s.id === skinId) ?? TANK_SKINS[0];
+ 
+-    if (hudWorld.phase === 'MATCH_END') {
+-      clearTimer();
++  // Bảng điểm tự ẩn: chỉ hiện khi đổi hiệp / có điểm và lúc kết thúc hiệp
++  const scoreSig = hudWorld ? `${hudWorld.roundNumber}|${hudWorld.tanks.map((t) => t.score).join(',')}` : '';
++  useEffect(() => {
++    if (!scoreSig) {
+       setShowScoreHud(false);
+       return;
+     }
+-
+-    if (prevRoundKeyRef.current !== roundKey || prevScoreSigRef.current !== scoreSig) {
+-      prevRoundKeyRef.current = roundKey;
+-      prevScoreSigRef.current = scoreSig;
+-      flashScoreboard();
+-    }
+-  }, [screen, playMode, hudWorld]);
+-
+-  useEffect(() => {
+-    return () => {
+-      if (scoreHudTimerRef.current !== null) {
+-        window.clearTimeout(scoreHudTimerRef.current);
+-      }
+-    };
+-  }, []);
++    setShowScoreHud(true);
++    const timer = window.setTimeout(() => setShowScoreHud(false), 3000);
++    return () => window.clearTimeout(timer);
++  }, [scoreSig]);
+ 
+   const scoreboardVisible = showScoreHud || hudWorld?.phase === 'ROUND_END';
+ 
+-  const scorePillsContent = hudWorld?.teamScores ? (
+-    <div className="flex items-center gap-2 rounded-full border border-[#1C2026]/15 bg-[#FAF8F4]/95 px-3 py-1.5 shadow-md backdrop-blur-[2px]">
+-      <span className="flex items-center gap-1.5 font-mono-tabular text-sm font-bold text-[#D93829] sm:text-base">
+-        <span className="h-2.5 w-2.5 rounded-full bg-[#D93829]" />
+-        {hudWorld.teamScores.red}
+-      </span>
+-      <span className="text-xs font-bold text-[#9CA3AF]">—</span>
+-      <span className="flex items-center gap-1.5 font-mono-tabular text-sm font-bold text-[#2563EB] sm:text-base">
+-        {hudWorld.teamScores.blue}
+-        <span className="h-2.5 w-2.5 rounded-full bg-[#2563EB]" />
+-      </span>
+-    </div>
+-  ) : (
++  const scorePillsContent = (
+     hudWorld?.tanks.map((tank) => (
+       <div
+         key={tank.id}
+@@ -1280,36 +319,12 @@ export default function App() {
+     ))
+   );
+ 
+-  if (royaleRoute === 'display') {
+-    return <RoyaleDisplay onExit={() => setRoyaleRoute('none')} />;
+-  }
+-
+-  if (royaleRoute === 'controller') {
+-    return (
+-      <RoyaleController
+-        initialRoomCode={royaleJoinCode}
+-        playerName={playerName}
+-        avatarId={avatarId}
+-        skinId={skinId}
+-        onExit={() => {
+-          setRoyaleJoinCode('');
+-          setRoyaleRoute('none');
+-        }}
+-      />
+-    );
+-  }
+-
+   return (
+     <div className="relative h-[100dvh] w-[100dvw] overflow-hidden bg-[#EAE5DA] text-[#1C2026]">
+       {screen === 'TITLE_MENU' && (
+         <div className="relative h-full w-full">
+           <div className="absolute inset-0">
+-            <TankCanvas
+-              mode="attract"
+-              worldRef={worldRef}
+-              eventQueueRef={eventQueueRef}
+-              localInputsRef={localInputsRef}
+-            />
++            <GameCanvas mode="attract" worldRef={worldRef} inputRef={inputRef} />
+           </div>
+ 
+           <div className="pointer-events-none relative z-10 flex h-full w-full items-center overflow-y-auto bg-gradient-to-r from-[#F4F1EA]/95 via-[#F4F1EA]/88 to-transparent p-4 sm:p-10 lg:p-16">
+@@ -1317,22 +332,9 @@ export default function App() {
+               <div className="pt-8 sm:pt-12">
+                 <h1 className="font-display select-none text-[38px] font-bold leading-none tracking-[0.05em] text-[#1C2026] sm:text-[54px]">
+                   <span className="relative inline-block">
+-                    <button
+-                      type="button"
+-                      onPointerDown={startLogoHold}
+-                      onPointerUp={cancelLogoHold}
+-                      onPointerLeave={cancelLogoHold}
+-                      onPointerCancel={cancelLogoHold}
+-                      onContextMenu={(e) => e.preventDefault()}
+-                      aria-label="Mr Thank"
+-                      className={`absolute -top-[0.62em] -left-[0.16em] z-10 origin-bottom cursor-pointer touch-none select-none transition-transform duration-150 focus:outline-none ${
+-                        isHoldingLogo
+-                          ? '-rotate-[14deg] scale-95'
+-                          : '-rotate-[20deg] scale-100'
+-                      }`}
+-                    >
++                    <span className="absolute -top-[0.62em] -left-[0.16em] z-10 origin-bottom -rotate-[20deg] select-none">
+                       <MrThankLogo className="h-[0.96em] w-auto max-w-none drop-shadow-[0_4px_3px_rgba(28,32,38,0.28)]" />
+-                    </button>
++                    </span>
+                     M
+                   </span>
+                   R THANK
+@@ -1352,38 +354,6 @@ export default function App() {
+               </button>
+ 
+               <div className="mt-5 flex flex-col gap-2.5 sm:mt-6 sm:gap-3">
+-                <button
+-                  type="button"
+-                  onClick={() => setScreen('HOTSPOT_LOBBY')}
+-                  className="flex h-13 items-center justify-between gap-3 rounded-xl bg-[#D93829] px-5 text-left text-white shadow-sm transition-colors hover:bg-[#B91C1C] sm:h-14"
+-                >
+-                  <span className="flex items-center gap-3 whitespace-nowrap">
+-                    <Wifi className="h-5 w-5 shrink-0" />
+-                    <span className="font-display text-base font-bold">
+-                      Online / Local
+-                    </span>
+-                  </span>
+-                  <span className="text-xs font-medium text-white/80 whitespace-nowrap">
+-                    Wi-Fi
+-                  </span>
+-                </button>
+-
+-                <button
+-                  type="button"
+-                  onClick={() => setRoyaleRoute('picker')}
+-                  className="flex h-13 items-center justify-between gap-3 rounded-xl bg-[#1C2026] px-5 text-left text-white shadow-sm transition-colors hover:bg-[#353941] sm:h-14"
+-                >
+-                  <span className="flex items-center gap-3 whitespace-nowrap">
+-                    <Monitor className="h-5 w-5 shrink-0" />
+-                    <span className="font-display text-base font-bold">
+-                      Royale
+-                    </span>
+-                  </span>
+-                  <span className="text-xs font-medium text-white/75 whitespace-nowrap">
+-                    TV · Điện thoại
+-                  </span>
+-                </button>
+-
+                 <button
+                   type="button"
+                   onClick={() => setShowSoloBotModal(true)}
+@@ -1392,7 +362,7 @@ export default function App() {
+                   <span className="flex items-center gap-3 whitespace-nowrap">
+                     <Bot className="h-5 w-5 shrink-0 text-[#2563EB]" />
+                     <span className="font-display text-base font-bold">
+-                      Đấu Với Bot
++                      Chơi với Bot
+                     </span>
+                   </span>
+                   <span className="font-mono-tabular text-xs font-medium text-[#6B7280] whitespace-nowrap">
+@@ -1402,17 +372,17 @@ export default function App() {
+ 
+                 <button
+                   type="button"
+-                  onClick={() => setShowLocalMultiModal(true)}
+-                  className="flex h-13 items-center justify-between gap-3 rounded-xl bg-[#FAF8F4] px-5 text-left text-[#1C2026] shadow-sm transition-colors hover:bg-white sm:h-14"
++                  onClick={() => setScreen('TRAINING')}
++                  className="flex h-13 items-center justify-between gap-3 rounded-xl bg-[#1C2026] px-5 text-left text-white shadow-sm transition-colors hover:bg-[#353941] sm:h-14"
+                 >
+                   <span className="flex items-center gap-3 whitespace-nowrap">
+-                    <Users className="h-5 w-5 shrink-0 text-[#059669]" />
++                    <Brain className="h-5 w-5 shrink-0" />
+                     <span className="font-display text-base font-bold">
+-                      Chơi Nhiều Người
++                      Train AI
+                     </span>
+                   </span>
+-                  <span className="font-mono-tabular text-xs font-medium text-[#6B7280] whitespace-nowrap">
+-                    2–4 người
++                  <span className="text-xs font-medium text-white/75 whitespace-nowrap">
++                    Trên CPU
+                   </span>
+                 </button>
+ 
+@@ -1450,41 +420,7 @@ export default function App() {
+         </div>
+       )}
+ 
+-      {screen === 'HOTSPOT_LOBBY' && (
+-        <HotspotLobby
+-          playerName={playerName}
+-          onPlayerNameChange={handlePlayerNameChange}
+-          networkInfo={networkInfo}
+-          rooms={rooms}
+-          peers={peers}
+-          wsConnected={wsConnected}
+-          currentRoom={currentRoom}
+-          myPlayerId={myPlayerId}
+-          errorMsg={lobbyError}
+-          onClearError={() => setLobbyError(null)}
+-          onBack={returnToTitle}
+-          onCreateRoom={(roomName, config: MatchConfig) =>
+-            sendWs({ type: 'room:create', roomName, playerName, avatarId, skinId, config })
+-          }
+-          onJoinRoom={(code) =>
+-            sendWs({ type: 'room:join', roomCode: code, playerName, avatarId, skinId })
+-          }
+-          onLeaveRoom={() => sendWs({ type: 'room:leave' })}
+-          onAddBot={(team) => sendWs({ type: 'room:add_bot', team })}
+-          onRemoveBot={(botId) => sendWs({ type: 'room:remove_bot', botId })}
+-          onSetTeam={(team, targetPlayerId) =>
+-            sendWs({ type: 'room:set_team', team, targetPlayerId })
+-          }
+-          onUpdateConfig={(config) => sendWs({ type: 'room:update_config', config })}
+-          onStartMatch={() => sendWs({ type: 'room:start' })}
+-          onRefreshNetwork={() => {
+-            void fetchNetworkInfo();
+-            sendWs({ type: 'rooms:subscribe' });
+-          }}
+-          allowMapSelection={mapSelectorUnlocked}
+-          defaultMapTheme={selectedMapTheme}
+-        />
+-      )}
++      {screen === 'TRAINING' && <TrainScreen onExit={returnToTitle} />}
+ 
+       {screen === 'PLAYING' && (
+         <div
+@@ -1495,62 +431,17 @@ export default function App() {
+           }
+         >
+           <div className="absolute inset-0">
+-            <TankCanvas
+-              mode={playMode === 'lan' ? 'remote' : 'local'}
++            <GameCanvas
++              mode="local"
+               worldRef={worldRef}
+-              eventQueueRef={eventQueueRef}
+-              localInputsRef={localInputsRef}
+-              paused={paused || (playMode !== 'lan' && showThroneIntro)}
+-              onLocalWorldSync={setHudWorld}
+-              focusTankId={focusTankId}
+-              snapshotBufferRef={predict ? snapshotBufferRef : undefined}
+-              predictorRef={predict ? predictorRef : undefined}
+-              currentSeqRef={predict ? seqRef : undefined}
+-              netDebugStatsRef={playMode === 'lan' ? netDebugStatsRef : undefined}
+-              touchPlayerCount={touchMode && playMode === 'duel2p' ? localPlayerCount : 0}
++              inputRef={inputRef}
++              brain={matchBrain}
++              paused={paused}
++              focusTankId="p1"
++              onWorldSync={setHudWorld}
+             />
+           </div>
+ 
+-          {isCompactTopBar ? (
+-            <>
+-              <div className="pointer-events-auto absolute left-1/2 top-2 z-40 flex -translate-x-1/2 items-center gap-1.5">
+-                {fullscreenSupported && (
+-                  <button
+-                    type="button"
+-                    onClick={() => void toggleFullscreen()}
+-                    className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#1C2026]/15 bg-[#FAF8F4]/95 text-[#1C2026] shadow-sm transition-colors hover:bg-white"
+-                    aria-label={isFullscreen ? 'Thu nhỏ màn hình' : 'Toàn màn hình'}
+-                    title={isFullscreen ? 'Thu nhỏ màn hình' : 'Toàn màn hình'}
+-                  >
+-                    {isFullscreen ? (
+-                      <Minimize2 className="h-4 w-4" />
+-                    ) : (
+-                      <Maximize2 className="h-4 w-4" />
+-                    )}
+-                  </button>
+-                )}
+-                <button
+-                  type="button"
+-                  onClick={() => setPaused((p) => !p)}
+-                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#1C2026]/15 bg-[#FAF8F4]/95 text-[#1C2026] shadow-sm transition-colors hover:bg-white"
+-                  aria-label="Tạm dừng"
+-                  title="Tạm dừng (Esc)"
+-                >
+-                  <Pause className="h-4 w-4" />
+-                </button>
+-              </div>
+-
+-              <div
+-                className={`pointer-events-none absolute left-1/2 top-13 z-20 flex -translate-x-1/2 flex-wrap items-center justify-center gap-1.5 transition-all duration-300 ${
+-                  scoreboardVisible
+-                    ? 'translate-y-0 opacity-100'
+-                    : '-translate-y-2 opacity-0'
+-                }`}
+-              >
+-                {scorePillsContent}
+-              </div>
+-            </>
+-          ) : (
+             <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 px-2.5 pt-1.5 sm:gap-4 sm:px-6 sm:pt-3">
+               <div
+                 className={`flex flex-wrap items-center gap-1.5 transition-all duration-300 sm:gap-2 ${
+@@ -1563,19 +454,6 @@ export default function App() {
+               </div>
+ 
+               <div className="pointer-events-auto flex shrink-0 items-center gap-1.5 sm:gap-2">
+-                {playMode === 'lan' && pingMs !== null && (
+-                  <span
+-                    className={`rounded-lg border border-[#1C2026]/15 bg-[#FAF8F4]/90 px-2 py-1 font-mono-tabular text-[11px] font-bold sm:px-2.5 sm:py-1.5 sm:text-xs ${
+-                      pingMs < 60
+-                        ? 'text-[#059669]'
+-                        : pingMs < 130
+-                          ? 'text-[#D97706]'
+-                          : 'text-[#D93829]'
+-                    }`}
+-                  >
+-                    {pingMs} ms
+-                  </span>
+-                )}
+                 {fullscreenSupported && (
+                   <button
+                     type="button"
+@@ -1602,35 +480,15 @@ export default function App() {
+                 </button>
+               </div>
+             </div>
+-          )}
+ 
+-          {touchMode && !paused && !showThroneIntro && hudWorld?.phase !== 'MATCH_END' && (
++          {touchMode && !paused && hudWorld?.phase !== 'MATCH_END' && (
+             <TouchControls
+               onInputChange={handleTouchInputChange}
+-              onP2InputChange={handleTouchP2InputChange}
+-              onP3InputChange={handleTouchP3InputChange}
+-              onP4InputChange={handleTouchP4InputChange}
+-              playerCount={playMode === 'duel2p' ? localPlayerCount : 1}
++              playerCount={1}
+               rotatedLandscape={isAutoRotatedLandscape}
+             />
+           )}
+ 
+-          {netSimConfigRef.current.debug && playMode === 'lan' && (
+-            <div className="pointer-events-none absolute bottom-2 left-2 z-30 rounded-lg border border-[#1C2026]/20 bg-[#1C2026]/85 px-2.5 py-1.5 font-mono-tabular text-[11px] text-[#F7F4ED] shadow-md sm:bottom-4 sm:left-4">
+-              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+-                <span>PING {Math.round(debugHud.pingMs)}ms</span>
+-                <span>INTERP {Math.round(debugHud.interpDelayMs)}ms</span>
+-                <span>BUF {debugHud.bufferSize}</span>
+-                <span>ERR {debugHud.predErrorPx.toFixed(1)}px</span>
+-                {netSimRef.current.isActive && (
+-                  <span className="text-[#FCD34D]">
+-                    SIM {netSimConfigRef.current.lagMs}±{netSimConfigRef.current.jitterMs}ms · {netSimConfigRef.current.lossPct}%
+-                  </span>
+-                )}
+-              </div>
+-            </div>
+-          )}
+-
+           {hudWorld?.phase === 'ROUND_END' && (
+             <div className="pointer-events-none absolute inset-x-0 top-20 z-20 flex justify-center px-4">
+               <div className="rounded-2xl bg-[#FAF8F4]/95 px-6 py-2.5 shadow-lg backdrop-blur-xs">
+@@ -1710,25 +568,21 @@ export default function App() {
+                     </button>
+                   )}
+ 
+-                  {playMode !== 'lan' && (
+-                    <button
++                  <button
+                       type="button"
+-                      onClick={() =>
+-                        playMode === 'duel2p' ? startLocalMultiMatch() : startSoloMatch(soloBotCount)
+-                      }
++                      onClick={startSoloMatch}
+                       className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-white text-sm font-bold text-[#1C2026] shadow-sm transition-colors hover:bg-[#F3EFE6]"
+                     >
+                       <RotateCcw className="h-4 w-4" />
+                       <span>Chơi lại từ đầu</span>
+                     </button>
+-                  )}
+ 
+                   <button
+                     type="button"
+-                    onClick={returnToLobby}
++                    onClick={returnToTitle}
+                     className="h-11 w-full rounded-xl text-sm font-semibold text-[#6B7280] transition-colors hover:bg-[#EAE5DA] hover:text-[#1C2026]"
+                   >
+-                    {playMode === 'lan' ? 'Rời phòng về sảnh' : 'Về màn hình chính'}
++                    Về màn hình chính
+                   </button>
+                 </div>
+               </div>
+@@ -1738,36 +592,17 @@ export default function App() {
+           {hudWorld?.phase === 'MATCH_END' && (
+             <VictoryTributeModal
+               world={hudWorld}
+-              isLocalMulti={playMode === 'duel2p'}
+-              localTankId={focusTankId}
++              isLocalMulti={false}
++              localTankId="p1"
+               showTouchControls={touchMode}
+-              canRematch={playMode === 'lan' ? isLanHost : true}
+-              rematchLabel={playMode === 'lan' ? 'Tái Đấu (Chủ Phòng)' : 'Chơi Lại'}
+-              waitingText="Đang chờ chủ phòng bắt đầu trận mới..."
+-              backLabel={
+-                playMode === 'lan' ? 'Rời Phòng về Sảnh Local' : 'Về Màn Hình Chính'
+-              }
+-              onRematch={() => {
+-                if (playMode === 'lan') {
+-                  sendWs({ type: 'room:rematch' });
+-                } else if (playMode === 'duel2p') {
+-                  startLocalMultiMatch();
+-                } else {
+-                  startSoloMatch(soloBotCount);
+-                }
+-              }}
+-              onBack={returnToLobby}
++              canRematch
++              rematchLabel="Chơi Lại"
++              waitingText=""
++              backLabel="Về Màn Hình Chính"
++              onRematch={startSoloMatch}
++              onBack={returnToTitle}
+             />
+           )}
+-
+-          {showThroneIntro &&
+-            hudWorld?.maze.theme === 'throne' &&
+-            hudWorld.phase === 'PLAYING' && (
+-              <ThroneIntroOverlay
+-                world={hudWorld}
+-                onDone={() => setShowThroneIntro(false)}
+-              />
+-            )}
+         </div>
+       )}
+ 
+@@ -1786,167 +621,23 @@ export default function App() {
+           playerSkinId={skinId}
+           botCount={soloBotCount}
+           onBotCountChange={setSoloBotCount}
+-          gameMode={soloGameMode}
+-          onGameModeChange={setSoloGameMode}
+           targetScore={soloTargetScore}
+           onTargetScoreChange={setSoloTargetScore}
+-          mapTheme={selectedMapTheme}
+-          onMapThemeChange={setSelectedMapTheme}
+-          allowMapSelection={mapSelectorUnlocked}
+-          onStart={() => startSoloMatch(soloBotCount, soloGameMode, soloTargetScore)}
++          onStart={startSoloMatch}
+           onClose={() => setShowSoloBotModal(false)}
+         />
+       )}
+ 
+-      {showLocalMultiModal && (
+-        <LocalMultiModal
+-          playerCount={localPlayerCount}
+-          onPlayerCountChange={setLocalPlayerCount}
+-          players={localPlayers}
+-          onUpdatePlayer={handleUpdateLocalPlayer}
+-          onOpenSkinPicker={(idx) => setEditingLocalPlayerIdx(idx)}
+-          config={localMultiConfig}
+-          onConfigChange={setLocalMultiConfig}
+-          allowMapSelection={mapSelectorUnlocked}
+-          onStart={startLocalMultiMatch}
+-          onClose={() => {
+-            setShowLocalMultiModal(false);
+-            setEditingLocalPlayerIdx(null);
+-          }}
+-        />
+-      )}
+-
+-      {(showSkinShop || editingLocalPlayerIdx !== null) && (
++      {showSkinShop && (
+         <SkinShopModal
+-          selectedSkin={
+-            editingLocalPlayerIdx !== null
+-              ? localPlayers[editingLocalPlayerIdx]?.skinId ?? skinId
+-              : skinId
+-          }
+-          onSelectSkin={(nextSkin) => {
+-            if (editingLocalPlayerIdx !== null) {
+-              handleUpdateLocalPlayer(editingLocalPlayerIdx, { skinId: nextSkin });
+-            } else {
+-              handleSelectSkin(nextSkin);
+-            }
+-          }}
+-          onClose={() => {
+-            if (editingLocalPlayerIdx !== null) {
+-              setEditingLocalPlayerIdx(null);
+-            } else {
+-              setShowSkinShop(false);
+-            }
+-          }}
++          selectedSkin={skinId}
++          onSelectSkin={handleSelectSkin}
++          onClose={() => setShowSkinShop(false)}
+         />
+       )}
+ 
+-      {showMapSelector && (
+-        <div
+-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C2026]/55 p-4 backdrop-blur-[2px]"
+-          onClick={() => setShowMapSelector(false)}
+-        >
+-          <div
+-            className="w-full max-w-sm rounded-2xl bg-[#FAF8F4] p-5 shadow-2xl sm:p-6"
+-            onClick={(e) => e.stopPropagation()}
+-          >
+-            <h2 className="font-display text-xl font-bold text-[#1C2026]">
+-              Tùy chọn bản đồ
+-            </h2>
+-            <p className="mt-1 text-xs font-medium text-[#6B7280]">
+-              Đã mở khóa cho mọi chế độ chơi.
+-            </p>
+-            <div className="mt-4 grid grid-cols-2 gap-2">
+-              {MAZE_THEME_OPTIONS.map((opt) => {
+-                const active = selectedMapTheme === opt.id;
+-                return (
+-                  <button
+-                    key={opt.id}
+-                    type="button"
+-                    onClick={() => setSelectedMapTheme(opt.id)}
+-                    className={`rounded-xl px-3 py-3 text-xs font-bold transition-all ${
+-                      active
+-                        ? 'bg-[#1C2026] text-white shadow-sm'
+-                        : 'bg-white text-[#1C2026] shadow-sm hover:bg-[#F3EFE6]'
+-                    } ${opt.id === 'random' ? 'col-span-2 text-center' : 'text-left'}`}
+-                  >
+-                    {opt.label}
+-                  </button>
+-                );
+-              })}
+-            </div>
+-            <div className="mt-5 flex items-center gap-2.5">
+-              <button
+-                type="button"
+-                onClick={() => {
+-                  setSelectedMapTheme('random');
+-                  setMapSelectorUnlocked(false);
+-                  setShowMapSelector(false);
+-                }}
+-                className="h-11 flex-1 rounded-xl text-xs font-bold text-[#6B7280] transition-colors hover:bg-[#EAE5DA] hover:text-[#1C2026]"
+-              >
+-                Khóa lại
+-              </button>
+-              <button
+-                type="button"
+-                onClick={() => setShowMapSelector(false)}
+-                className="h-11 flex-1 rounded-xl bg-[#D93829] text-sm font-bold text-white shadow-sm transition-colors hover:bg-[#B91C1C]"
+-              >
+-                Xong
+-              </button>
+-            </div>
+-          </div>
+-        </div>
+-      )}
+-
+-      {royaleRoute === 'picker' && (
+-        <div
+-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#1C2026]/55 p-4 backdrop-blur-[2px]"
+-          onClick={() => setRoyaleRoute('none')}
+-        >
+-          <div
+-            className="w-full max-w-md rounded-2xl bg-[#FAF8F4] p-5 shadow-2xl sm:p-6"
+-            onClick={(e) => e.stopPropagation()}
+-          >
+-            <h2 className="font-display text-xl font-bold text-[#1C2026]">
+-              Royale
+-            </h2>
+-            <div className="mt-4 grid grid-cols-2 gap-3">
+-              <button
+-                type="button"
+-                onClick={() => setRoyaleRoute('display')}
+-                className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-[#1C2026] px-4 py-7 text-center text-white transition-transform hover:scale-[1.02] active:scale-[0.98]"
+-              >
+-                <Monitor className="h-9 w-9" />
+-                <span className="font-display text-sm font-bold whitespace-nowrap sm:text-base">
+-                  TV / Laptop
+-                </span>
+-              </button>
+-              <button
+-                type="button"
+-                onClick={() => {
+-                  setRoyaleJoinCode('');
+-                  setRoyaleRoute('controller');
+-                }}
+-                className="flex flex-col items-center justify-center gap-3 rounded-2xl bg-white px-4 py-7 text-center text-[#1C2026] shadow-sm transition-transform hover:scale-[1.02] hover:bg-[#F3EFE6] active:scale-[0.98]"
+-              >
+-                <Smartphone className="h-9 w-9 text-[#D93829]" />
+-                <span className="font-display text-sm font-bold whitespace-nowrap sm:text-base">
+-                  Điện thoại
+-                </span>
+-              </button>
+-            </div>
+-            <button
+-              type="button"
+-              onClick={() => setRoyaleRoute('none')}
+-              className="mt-4 h-11 w-full rounded-xl text-sm font-semibold text-[#6B7280] transition-colors hover:bg-[#EAE5DA] hover:text-[#1C2026]"
+-            >
+-              Đóng
+-            </button>
+-          </div>
+-        </div>
+-      )}
+-
+       {screen !== 'PLAYING' && <OfflineIndicator />}
++      <FpsCounter />
+     </div>
+   );
+ }
+diff --git a/src/ai/brain.d.ts b/src/ai/brain.d.ts
+new file mode 100644
+index 0000000..eb85720
+--- /dev/null
++++ b/src/ai/brain.d.ts
+@@ -0,0 +1,46 @@
++import type { BulletState, MazeData, TankState } from '../shared/gameTypes.ts';
++import type { Control } from '../game/engine.ts';
++
++export interface BrainData {
++  sizes: number[];
++  weights: number[];
++  generation?: number;
++  fitness?: number;
++  level?: number;
++}
++
++export declare const SIZES: number[];
++export declare const DECISION_TICKS: number;
++export declare const STORAGE_KEY: string;
++export declare const RAY_ANGLES: number[];
++
++export declare class NeuralNet {
++  constructor(weights?: ArrayLike<number>);
++  weights: Float32Array;
++  score?: number;
++  forward(input: ArrayLike<number>): Float32Array;
++  clone(): NeuralNet;
++  cloneMutated(rate?: number, strength?: number): NeuralNet;
++  crossover(other: NeuralNet): NeuralNet;
++  toJSON(): BrainData;
++  static fromJSON(data: string | BrainData): NeuralNet;
++}
++
++export declare function instinctBrain(): NeuralNet;
++export declare function loadBest(): { brain: NeuralNet; meta: BrainData } | null;
++export declare function saveBest(brain: NeuralNet, info?: Partial<BrainData>): BrainData;
++export declare function exportBrain(): string | null;
++export declare function importBrain(json: string | BrainData): BrainData;
++export declare function clearBest(): void;
++export declare function installBrainConsole(): void;
++export declare function observe(
++  maze: MazeData,
++  tank: TankState,
++  tanks: TankState[],
++  bullets: BulletState[],
++  out?: Float32Array
++): Float32Array;
++export declare function decide(brain: NeuralNet, inputs: Float32Array): Control;
++export declare function createPilot(
++  brain: NeuralNet
++): (maze: MazeData, tank: TankState, tanks: TankState[], bullets: BulletState[]) => Control;
+diff --git a/src/ai/brain.js b/src/ai/brain.js
+new file mode 100644
+index 0000000..f236179
+--- /dev/null
++++ b/src/ai/brain.js
+@@ -0,0 +1,291 @@
++/**
++ * brain.js — Mạng nơ-ron feedforward nhỏ (JavaScript thuần, chạy CPU) + mã hoá trạng thái/hành động.
++ * 22 input → 16 hidden (tanh) → 4 output (tanh)
++ */
++import { REVERSE_MULT, hasLineOfSight, normalizeAngle, raycast, waypoint } from '../game/engine.ts';
++
++export const SIZES = [22, 16, 4];
++export const DECISION_TICKS = 3; // AI ra quyết định 20 lần/giây
++export const STORAGE_KEY = 'mr_thank_ai_brain_v1';
++
++/** 7 tia cảm biến, góc tương đối so với hướng xe. */
++export const RAY_ANGLES = [-2.35, -1.2, -0.5, 0, 0.5, 1.2, 2.35];
++const RAY_MAX = 200;
++
++const weightCount = (s) => s.slice(1).reduce((n, out, i) => n + (s[i] + 1) * out, 0);
++const gauss = () => Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random());
++
++export class NeuralNet {
++  constructor(weights) {
++    const n = weightCount(SIZES);
++    if (weights) {
++      this.weights = Float32Array.from(weights);
++    } else {
++      this.weights = new Float32Array(n);
++      for (let i = 0; i < n; i += 1) this.weights[i] = gauss() * 0.2;
++    }
++    this.hidden = new Float32Array(SIZES[1]);
++    this.output = new Float32Array(SIZES[2]);
++  }
++
++  forward(input) {
++    const w = this.weights;
++    let k = 0;
++    let src = input;
++    for (let layer = 1; layer < SIZES.length; layer += 1) {
++      const dst = layer === 1 ? this.hidden : this.output;
++      for (let o = 0; o < SIZES[layer]; o += 1) {
++        let sum = w[k++]; // bias
++        for (let i = 0; i < SIZES[layer - 1]; i += 1) sum += src[i] * w[k++];
++        dst[o] = Math.tanh(sum);
++      }
++      src = dst;
++    }
++    return this.output;
++  }
++
++  clone() {
++    return new NeuralNet(this.weights);
++  }
++
++  /** rate: xác suất đột biến mỗi trọng số; strength: độ lệch chuẩn của nhiễu. */
++  cloneMutated(rate = 0.1, strength = 0.35) {
++    const child = this.clone();
++    const w = child.weights;
++    for (let i = 0; i < w.length; i += 1) {
++      if (Math.random() < rate) w[i] += gauss() * strength;
++    }
++    return child;
++  }
++
++  /** Lai đồng đều theo từng nơ-ron (giữ nguyên "tính năng" của mỗi nơ-ron). */
++  crossover(other) {
++    const child = this.clone();
++    let k = 0;
++    for (let layer = 1; layer < SIZES.length; layer += 1) {
++      for (let o = 0; o < SIZES[layer]; o += 1) {
++        const n = SIZES[layer - 1] + 1;
++        if (Math.random() < 0.5) child.weights.set(other.weights.subarray(k, k + n), k);
++        k += n;
++      }
++    }
++    return child;
++  }
++
++  toJSON() {
++    return { sizes: SIZES, weights: Array.from(this.weights, (v) => Math.round(v * 1e5) / 1e5) };
++  }
++
++  static fromJSON(data) {
++    const obj = typeof data === 'string' ? JSON.parse(data) : data;
++    if (
++      !obj ||
++      !Array.isArray(obj.sizes) ||
++      obj.sizes.join() !== SIZES.join() ||
++      !Array.isArray(obj.weights) ||
++      obj.weights.length !== weightCount(SIZES) ||
++      !obj.weights.every(Number.isFinite)
++    ) {
++      throw new Error(`Bộ não không hợp lệ (cần sizes ${SIZES.join('-')})`);
++    }
++    return new NeuralNet(obj.weights);
++  }
++}
++
++/**
++ * "Bản năng" viết tay (chỉ vài trọng số): đi theo hướng cần đi, ngắm trúng thì bắn.
++ * Dùng để gieo một phần thế hệ đầu, GA sẽ cải tiến tiếp (né đạn, tránh tường, bắn nảy...).
++ */
++export function instinctBrain() {
++  const brain = new NeuralNet(new Float32Array(weightCount(SIZES)));
++  const [inputs, hidden, outputs] = SIZES;
++  const inW = (h, i, v) => (brain.weights[h * (inputs + 1) + (i < 0 ? 0 : 1 + i)] = v);
++  const outW = (o, h, v) => (brain.weights[hidden * (inputs + 1) + o * (hidden + 1) + (h < 0 ? 0 : 1 + h)] = v);
++  inW(0, 13, 2); // h0 = lệch hướng (sin)
++  inW(1, 14, 2); // h1 = đúng hướng (cos)
++  inW(2, 21, 3); // h2 = đã ngắm trúng
++  inW(2, -1, -1.5);
++  if (outputs >= 4) {
++    outW(0, 1, 2);
++    outW(0, -1, -0.8);
++    outW(1, 0, 3);
++    outW(3, 2, 4);
++    outW(3, -1, -1);
++  }
++  return brain;
++}
++
++/* ───────────── Lưu / nạp / xuất / nhập ───────────── */
++
++/** Trả về { brain, meta } hoặc null nếu chưa từng train. */
++export function loadBest() {
++  try {
++    const raw = localStorage.getItem(STORAGE_KEY);
++    if (!raw) return null;
++    const meta = JSON.parse(raw);
++    const brain = NeuralNet.fromJSON(meta);
++    window.BEST_BRAIN = meta;
++    return { brain, meta };
++  } catch (err) {
++    console.warn('Không đọc được bộ não đã lưu:', err);
++    return null;
++  }
++}
++
++export function saveBest(brain, info = {}) {
++  const data = { ...info, ...brain.toJSON() };
++  window.BEST_BRAIN = data;
++  try {
++    localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
++  } catch (err) {
++    console.warn('Không lưu được bộ não:', err);
++  }
++  return data;
++}
++
++export function exportBrain() {
++  const best = loadBest();
++  return best ? JSON.stringify(best.meta) : null;
++}
++
++export function importBrain(json) {
++  const obj = typeof json === 'string' ? JSON.parse(json) : json;
++  const brain = NeuralNet.fromJSON(obj);
++  return saveBest(brain, { generation: obj.generation ?? 0, fitness: obj.fitness ?? 0, level: obj.level ?? 0 });
++}
++
++export function clearBest() {
++  localStorage.removeItem(STORAGE_KEY);
++  delete window.BEST_BRAIN;
++}
++
++/** Cho phép thao tác qua DevTools: exportBrain(), importBrain(json), clearBrain(). */
++export function installBrainConsole() {
++  window.exportBrain = exportBrain;
++  window.importBrain = importBrain;
++  window.clearBrain = clearBest;
++  loadBest();
++}
++
++/* ───────────── Trạng thái (input) và hành động (output) ───────────── */
++
++/**
++ * Lấy trạng thái trực tiếp từ toạ độ game:
++ *  0-6  : 7 tia cảm biến tường (gần = 1)
++ *  7-8  : sin/cos góc thân xe (nòng gắn liền thân)
++ *  9-12 : địch gần nhất: khoảng cách, sin/cos góc tương đối, có đường ngắm
++ *  13-14: sin/cos hướng cần đi tới địch (vòng qua mê cung nếu bị tường che)
++ *  15-20: 2 viên đạn nguy hiểm nhất: độ gần, sin/cos hướng tới đạn
++ *  21   : đã ngắm trúng (thấy địch và nòng chỉ đúng)
++ */
++export function observe(maze, tank, tanks, bullets, out = new Float32Array(SIZES[0])) {
++  out.fill(0);
++  for (let i = 0; i < RAY_ANGLES.length; i += 1) {
++    out[i] = 1 - raycast(maze, tank.x, tank.y, tank.angle + RAY_ANGLES[i], RAY_MAX) / RAY_MAX;
++  }
++  out[7] = Math.sin(tank.angle);
++  out[8] = Math.cos(tank.angle);
++
++  let enemy = null;
++  let enemyD = Infinity;
++  for (const t of tanks) {
++    if (t === tank || !t.alive) continue;
++    const d = Math.hypot(t.x - tank.x, t.y - tank.y);
++    if (d < enemyD) {
++      enemyD = d;
++      enemy = t;
++    }
++  }
++  if (enemy) {
++    const rel = normalizeAngle(Math.atan2(enemy.y - tank.y, enemy.x - tank.x) - tank.angle);
++    out[9] = Math.min(1, enemyD / 600);
++    out[10] = Math.sin(rel);
++    out[11] = Math.cos(rel);
++    const los = hasLineOfSight(maze, tank.x, tank.y, enemy.x, enemy.y);
++    out[12] = los ? 1 : 0;
++    // Hướng cần đi: thẳng tới địch nếu thấy, ngược lại đi vòng theo mê cung
++    const goal = los ? enemy : waypoint(maze, tank.x, tank.y, enemy.x, enemy.y);
++    const way = Math.atan2(goal.y - tank.y, goal.x - tank.x) - tank.angle;
++    out[13] = Math.sin(way);
++    out[14] = Math.cos(way);
++    out[21] = los && Math.abs(normalizeAngle(rel)) < 0.14 ? 1 : 0;
++  }
++
++  // Đạn nguy hiểm: đang bay tới và sẽ lướt sát, hoặc đang ở rất gần
++  let d1 = Infinity;
++  let d2 = Infinity;
++  let b1 = null;
++  let b2 = null;
++  for (const b of bullets) {
++    if (b.ownerId === tank.id && b.selfGrace > 0) continue;
++    const dx = tank.x - b.x;
++    const dy = tank.y - b.y;
++    const d = Math.hypot(dx, dy);
++    if (d > 260) continue;
++    const speed = Math.hypot(b.vx, b.vy);
++    const along = (dx * b.vx + dy * b.vy) / speed;
++    const miss = Math.abs(dx * b.vy - dy * b.vx) / speed;
++    if (!(d < 70 || (along > 0 && miss < 45))) continue;
++    if (d < d1) {
++      d2 = d1;
++      b2 = b1;
++      d1 = d;
++      b1 = b;
++    } else if (d < d2) {
++      d2 = d;
++      b2 = b;
++    }
++  }
++  for (let i = 0; i < 2; i += 1) {
++    const b = i === 0 ? b1 : b2;
++    if (!b) continue;
++    const rel = Math.atan2(b.y - tank.y, b.x - tank.x) - tank.angle;
++    out[15 + i * 3] = 1 - (i === 0 ? d1 : d2) / 260;
++    out[16 + i * 3] = Math.sin(rel);
++    out[17 + i * 3] = Math.cos(rel);
++  }
++
++  return out;
++}
++
++/**
++ * output[0] tiến/lùi · output[1] rẽ trái/phải · output[2] chỉnh nòng tinh (xoay thân chậm) · output[3] bắn
++ */
++export function decide(brain, inputs) {
++  const o = brain.forward(inputs);
++  return {
++    throttle: o[0] > 0.15 ? 1 : o[0] < -0.15 ? -REVERSE_MULT : 0,
++    turn: Math.max(-1, Math.min(1, o[1] + o[2] * 0.35)),
++    fire: o[3] > 0,
++  };
++}
++
++/** Bộ điều khiển cho 1 xe trong trận (cache quyết định giữa các lần suy luận). */
++export function createPilot(brain) {
++  const inputs = new Float32Array(SIZES[0]);
++  let ctl = { throttle: 0, turn: 0, fire: false };
++  let wait = 0;
++  let quiet = 0; // số quyết định liên tiếp không bắn
++  let hunt = 0;
++  const guide = instinctBrain();
++  return (maze, tank, tanks, bullets) => {
++    if (wait <= 0) {
++      observe(maze, tank, tanks, bullets, inputs);
++      ctl = decide(brain, inputs);
++      // Lưới an toàn khi chơi: 5 giây không bắn phát nào (đi lạc/quay vòng) → tạm dùng bản năng đi tìm địch
++      quiet = ctl.fire ? 0 : quiet + 1;
++      if (quiet > 100) {
++        hunt = 80;
++        quiet = 0;
++      }
++      if (hunt > 0) {
++        hunt -= 1;
++        ctl = decide(guide, inputs);
++        if (ctl.fire) hunt = 0;
++      }
++      wait = DECISION_TICKS;
++    }
++    wait -= 1;
++    return ctl;
++  };
++}
+diff --git a/src/ai/trainer.d.ts b/src/ai/trainer.d.ts
+new file mode 100644
+index 0000000..a3da1bc
+--- /dev/null
++++ b/src/ai/trainer.d.ts
+@@ -0,0 +1,34 @@
++import type { BulletState, MazeData, TankState } from '../shared/gameTypes.ts';
++import type { NeuralNet } from './brain.js';
++
++export interface Agent {
++  brain: NeuralNet;
++  fitness: number;
++  tank: TankState;
++  foe: TankState;
++  bullets: BulletState[];
++  done: boolean;
++}
++
++export declare const POP_SIZE: number;
++export declare const EPISODES: number;
++export declare const EPISODE_TICKS: number;
++export declare const LEVEL_NAMES: string[];
++
++export declare class Trainer {
++  constructor(options?: { popSize?: number; resume?: boolean; instinct?: boolean });
++  fps: number;
++  generation: number;
++  episode: number;
++  tick: number;
++  level: number;
++  lastBest: number;
++  lastAvg: number;
++  maze: MazeData;
++  agents: Agent[];
++  readonly aliveCount: number;
++  update(): boolean;
++  leaders(k: number): Agent[];
++  inject(brain: NeuralNet): void;
++  reset(resume: boolean, instinct?: boolean): void;
++}
+diff --git a/src/ai/trainer.js b/src/ai/trainer.js
+new file mode 100644
+index 0000000..22caa8e
+--- /dev/null
++++ b/src/ai/trainer.js
+@@ -0,0 +1,397 @@
++/**
++ * trainer.js — Genetic Algorithm. Chỉ có update() (mô phỏng), không vẽ gì.
++ *
++ * Mỗi agent đấu trong "phòng riêng" (chung mê cung, chung vị trí spawn) với một đối thủ tập,
++ * nên các agent không bao giờ va chạm / bắn nhầm nhau và được chấm công bằng.
++ */
++import {
++  DT,
++  cellCenter,
++  cellIndex,
++  createTank,
++  distanceField,
++  generateMaze,
++  hasLineOfSight,
++  moveTank,
++  neighbors,
++  normalizeAngle,
++  stepBullets,
++  tryFire,
++  waypoint,
++} from '../game/engine.ts';
++import { DECISION_TICKS, NeuralNet, SIZES, decide, instinctBrain, loadBest, observe, saveBest } from './brain.js';
++
++export const POP_SIZE = 36;
++export const EPISODES = 4;
++export const EPISODE_TICKS = 600; // 10 giây mô phỏng
++const ELITES = 4;
++export const LEVEL_NAMES = ['Bia đứng yên', 'Bia di động', 'Bắn chậm', 'Bot đầy đủ', 'Bot + bản sao AI'];
++const MAX_LEVEL = LEVEL_NAMES.length - 1;
++
++/** Đối thủ tập theo cấp độ. */
++function sparring(maze, me, target, state, level) {
++  if (level === 0) return { throttle: 0, turn: 0, fire: false };
++  const los = hasLineOfSight(maze, me.x, me.y, target.x, target.y);
++  let goal;
++  if (level === 1) {
++    if (state.goal === undefined || cellIndex(maze, me.x, me.y) === state.goal) {
++      state.goal = Math.floor(Math.random() * maze.cols * maze.rows);
++    }
++    const p = cellCenter(maze, state.goal);
++    goal = waypoint(maze, me.x, me.y, p.x, p.y);
++  } else {
++    goal = los ? target : waypoint(maze, me.x, me.y, target.x, target.y);
++  }
++  const diff = normalizeAngle(Math.atan2(goal.y - me.y, goal.x - me.x) - me.angle);
++  const aimed = los && Math.abs(diff) < 0.12;
++  state.aim = aimed ? (state.aim ?? 0) + 1 : 0;
++  const reaction = level === 2 ? 36 : 12;
++  return {
++    turn: Math.max(-1, Math.min(1, diff * 4)) * (level === 1 ? 0.7 : 1),
++    throttle: Math.abs(diff) < 0.5 ? (level >= 3 ? 0.8 : 0.45) : 0,
++    fire: level >= 2 && state.aim > reaction,
++  };
++}
++
++const VAL_COUNT = 60;
++const VAL_EVERY = 3;
++
++/** Bộ bài thi cố định: cùng mê cung, cùng vị trí → so sánh các bộ não công bằng. */
++function makeScenarios() {
++  return Array.from({ length: VAL_COUNT }, (_, i) => {
++    const maze = generateMaze();
++    const cells = maze.cols * maze.rows;
++    const a = Math.floor(Math.random() * cells);
++    const field = distanceField(maze, a);
++    let b = Math.floor(Math.random() * cells);
++    while (field[b] < 4) b = Math.floor(Math.random() * cells);
++    return { maze, a, b, angleA: Math.random() * 6.28 - 3.14, angleB: Math.random() * 6.28 - 3.14, level: i % 3 === 0 ? 0 : 3 };
++  });
++}
++
++/** Điểm thi: +1 hạ địch, -1 bị hạ / tự bắn, -0.4 hết giờ. */
++export function validate(brain, scenarios) {
++  const inputs = new Float32Array(SIZES[0]);
++  let score = 0;
++  for (const s of scenarios) {
++    const pa = cellCenter(s.maze, s.a);
++    const pb = cellCenter(s.maze, s.b);
++    const tank = createTank('agent', pa.x, pa.y, s.angleA);
++    const foe = createTank('foe', pb.x, pb.y, s.angleB);
++    const duel = [tank, foe];
++    const bullets = [];
++    const state = {};
++    let ctl;
++    let foeCtl;
++    for (let t = 0; t < 900 && tank.alive && foe.alive; t += 1) {
++      if (t % DECISION_TICKS === 0) {
++        ctl = decide(brain, observe(s.maze, tank, duel, bullets, inputs));
++        foeCtl = sparring(s.maze, foe, tank, state, s.level);
++      }
++      moveTank(tank, ctl, s.maze, DT);
++      moveTank(foe, foeCtl, s.maze, DT);
++      if (ctl.fire) tryFire(tank, bullets, s.maze);
++      if (foeCtl.fire) tryFire(foe, bullets, s.maze);
++      stepBullets(bullets, duel, s.maze, DT, (victim) => {
++        if (victim.invulnerableTimer <= 0) victim.alive = false;
++      });
++    }
++    score += !tank.alive ? -1 : !foe.alive ? 1 : -0.4;
++  }
++  return score;
++}
++
++export class Trainer {
++  constructor({ popSize = POP_SIZE, resume = true, instinct = true } = {}) {
++    this.popSize = popSize;
++    this.instinct = instinct;
++    this.fps = 0;
++    this.history = [];
++    this.inputs = new Float32Array(SIZES[0]);
++    this.foeInputs = new Float32Array(SIZES[0]);
++    this.reset(resume);
++  }
++
++  reset(resume, instinct = this.instinct) {
++    this.instinct = instinct;
++    this.history = [];
++    const saved = resume ? loadBest() : null;
++    this.generation = saved?.meta.generation ? saved.meta.generation + 1 : 1;
++    this.level = Math.min(MAX_LEVEL, saved?.meta.level ?? 0);
++    this.champion = saved?.brain ?? null;
++    this.levelStart = this.generation;
++    this.scenarios = makeScenarios();
++    this.championScore = undefined;
++    if (!saved && instinct) this.champion = instinctBrain();
++    this.lastBest = 0;
++    this.lastAvg = 0;
++    const brains = [];
++    if (saved) {
++      brains.push(saved.brain);
++      while (brains.length < this.popSize * 0.7) brains.push(saved.brain.cloneMutated(0.5, 0.1));
++    } else if (instinct) {
++      brains.push(instinctBrain());
++      while (brains.length < 8) brains.push(instinctBrain().cloneMutated(1, 0.15));
++    }
++    while (brains.length < this.popSize) brains.push(new NeuralNet());
++    this.startGeneration(brains);
++  }
++
++  /** Nhập bộ não từ JSON: đưa vào quần thể và chạy lại thế hệ hiện tại. */
++  inject(brain) {
++    this.champion = brain;
++    this.championScore = undefined;
++    const brains = this.agents.map((a) => a.brain);
++    brains[0] = brain;
++    for (let i = 1; i < brains.length / 2; i += 1) brains[i] = brain.cloneMutated(0.15, 0.3);
++    this.startGeneration(brains);
++  }
++
++  startGeneration(brains) {
++    this.agents = brains.map((brain) => ({ brain, fitness: 0, kills: 0, deaths: 0, selfHits: 0 }));
++    this.episode = 0;
++    this.startEpisode();
++  }
++
++  startEpisode() {
++    this.tick = 0;
++    this.maze = generateMaze();
++    const maze = this.maze;
++    const cells = maze.cols * maze.rows;
++    const a = Math.floor(Math.random() * cells);
++    const field = distanceField(maze, a);
++    // Luôn giữ 1 trận "bia đứng yên ở xa" để AI không quên cách tự đi tìm đối thủ
++    const hunt = this.level > 0 && this.episode === EPISODES - 1;
++    this.foeLevel = hunt ? 0 : Math.min(this.level, 3);
++    const [lo, hi] = hunt ? [5, 40] : this.level === 0 ? [1, 3] : [2, 40];
++    const choices = [];
++    for (let i = 0; i < cells; i += 1) if (field[i] >= lo && field[i] <= hi) choices.push(i);
++    const b = choices[Math.floor(Math.random() * choices.length)] ?? neighbors(maze, a)[0];
++    const pa = cellCenter(maze, a);
++    const pb = cellCenter(maze, b);
++    const angleA = Math.random() * Math.PI * 2 - Math.PI;
++    const angleB = Math.random() * Math.PI * 2 - Math.PI;
++    // Cấp 4: xen kẽ đấu với bản sao của nhà vô địch
++    const selfPlay = this.level === 4 && this.episode === 1 ? this.champion : null;
++
++    for (const agent of this.agents) {
++      agent.tank = createTank('agent', pa.x, pa.y, angleA, { color: 'cobalt' });
++      agent.foe = createTank('foe', pb.x, pb.y, angleB, { color: 'crimson' });
++      agent.duel = [agent.tank, agent.foe];
++      agent.bullets = [];
++      agent.done = false;
++      agent.ctl = { throttle: 0, turn: 0, fire: false };
++      agent.foeState = {};
++      agent.foeBrain = selfPlay;
++      agent.foeCtl = agent.ctl;
++      agent.bestPath = distanceField(maze, b)[a];
++      agent.visited = new Uint8Array(cells);
++      agent.visited[a] = 1;
++      agent.anchor = { x: pa.x, y: pa.y };
++      agent.idle = false;
++      agent.aimBonus = 0;
++      agent.shotBonus = 0;
++      agent.nearBonus = 0;
++    }
++  }
++
++  get aliveCount() {
++    let n = 0;
++    for (const a of this.agents) if (!a.done) n += 1;
++    return n;
++  }
++
++  /** Tiến đúng 1 tick mô phỏng. Trả về true khi vừa kết thúc một thế hệ. */
++  update() {
++    const maze = this.maze;
++    const decideNow = this.tick % DECISION_TICKS === 0;
++    let alive = 0;
++
++    for (const agent of this.agents) {
++      if (agent.done) continue;
++      alive += 1;
++      const { tank, foe, bullets, duel } = agent;
++
++      if (decideNow) {
++        agent.ctl = decide(agent.brain, observe(maze, tank, duel, bullets, this.inputs));
++        agent.foeCtl = agent.foeBrain
++          ? decide(agent.foeBrain, observe(maze, foe, duel, bullets, this.foeInputs))
++          : sparring(maze, foe, tank, agent.foeState, this.foeLevel);
++      }
++
++      if (decideNow) agent.wp = waypoint(maze, tank.x, tank.y, foe.x, foe.y);
++      const px = tank.x;
++      const py = tank.y;
++      const bumped = moveTank(tank, agent.ctl, maze, DT);
++      moveTank(foe, agent.foeCtl, maze, DT);
++
++      const los = hasLineOfSight(maze, tank.x, tank.y, foe.x, foe.y);
++      const aimErr = Math.abs(normalizeAngle(Math.atan2(foe.y - tank.y, foe.x - tank.x) - tank.angle));
++
++      if (agent.ctl.fire && tryFire(tank, bullets, maze)) {
++        if (los && aimErr < 0.3 && agent.shotBonus < 60) {
++          agent.fitness += 10;
++          agent.shotBonus += 10;
++        } else if (!los) {
++          agent.fitness -= 2;
++        }
++      }
++      if (agent.foeCtl.fire) tryFire(foe, bullets, maze);
++
++      // ── Điểm di chuyển ──
++      agent.fitness += 0.02; // sống sót
++      if (bumped) agent.fitness -= 0.12;
++      if (!los) {
++        // Quãng đường thực đi được theo hướng mê cung (đi lùi ra xa bị trừ → không "cày" điểm được)
++        const gx = agent.wp.x - px;
++        const gy = agent.wp.y - py;
++        const len = Math.hypot(gx, gy) || 1;
++        agent.fitness += (((tank.x - px) * gx + (tank.y - py) * gy) / len) * 0.2;
++      }
++
++      if (this.tick % 90 === 89) {
++        agent.idle = Math.hypot(tank.x - agent.anchor.x, tank.y - agent.anchor.y) < 24;
++        agent.anchor.x = tank.x;
++        agent.anchor.y = tank.y;
++      }
++      if (agent.idle && !(los && aimErr < 0.2)) agent.fitness -= 0.2;
++
++      if (decideNow) {
++        const here = cellIndex(maze, tank.x, tank.y);
++        if (!agent.visited[here]) {
++          agent.visited[here] = 1;
++          agent.fitness += 3;
++        }
++        const path = distanceField(maze, cellIndex(maze, foe.x, foe.y))[here];
++        if (path < agent.bestPath) {
++          agent.fitness += 12 * (agent.bestPath - path);
++          agent.bestPath = path;
++        }
++      }
++
++      // ── Điểm ngắm ──
++      if (los && aimErr < 0.25 && agent.aimBonus < 60) {
++        agent.fitness += 0.3;
++        agent.aimBonus += 0.3;
++      }
++
++      // Đạn của mình lướt sát địch
++      if (agent.nearBonus < 60) {
++        for (const b of bullets) {
++          if (b.ownerId === 'agent' && !b.near && Math.hypot(b.x - foe.x, b.y - foe.y) < 45) {
++            b.near = true;
++            agent.fitness += 12;
++            agent.nearBonus += 12;
++          }
++        }
++      }
++
++      stepBullets(bullets, duel, maze, DT, (victim, bullet) => {
++        if (victim.invulnerableTimer > 0) return;
++        victim.alive = false;
++        if (victim === foe) {
++          if (bullet.ownerId === 'agent') {
++            agent.kills += 1;
++            agent.fitness += 300 + ((EPISODE_TICKS - this.tick) / EPISODE_TICKS) * 150;
++          } else {
++            agent.fitness += 40; // đối thủ tự bắn mình
++          }
++        } else {
++          agent.deaths += 1;
++          if (bullet.ownerId === 'agent') {
++            agent.selfHits += 1;
++            agent.fitness -= 250;
++          } else {
++            agent.fitness -= 120;
++          }
++        }
++      });
++
++      if (!tank.alive || !foe.alive) agent.done = true;
++      // Hết giờ mà không hạ được địch: không khuyến khích chiến thuật "nấp chờ"
++      else if (this.tick === EPISODE_TICKS - 1) agent.fitness -= 80;
++    }
++
++    this.tick += 1;
++    if (this.tick < EPISODE_TICKS && alive > 0) return false;
++
++    this.episode += 1;
++    if (this.episode < EPISODES) {
++      this.startEpisode();
++      return false;
++    }
++    this.evolve();
++    return true;
++  }
++
++  /** Chỉ số các agent đang dẫn đầu (để vẽ). */
++  leaders(k) {
++    return [...this.agents].sort((a, b) => a.done - b.done || b.fitness - a.fitness).slice(0, k);
++  }
++
++  evolve() {
++    const ranked = [...this.agents].sort((a, b) => b.fitness - a.fitness);
++    const best = ranked[0];
++    const avg = ranked.reduce((s, a) => s + a.fitness, 0) / ranked.length;
++    this.lastBest = best.fitness;
++    this.lastAvg = avg;
++    const killRate = ranked.slice(0, 8).reduce((s, a) => s + a.kills, 0) / (8 * EPISODES);
++    this.history.push({ generation: this.generation, best: best.fitness, avg, level: this.level, killRate });
++    if (this.history.length > 200) this.history.shift();
++
++    console.log(
++      `[Gen ${this.generation}] Best: ${best.fitness.toFixed(1)} | Avg: ${avg.toFixed(1)} | FPS: ${Math.round(this.fps)}` +
++        ` | Level ${this.level} (${LEVEL_NAMES[this.level]}) | Kill top8: ${(killRate * 100).toFixed(0)}%`
++    );
++
++    // Điểm tích luỹ (so với trung bình thế hệ) qua nhiều mê cung → bớt chọn nhầm con "ăn may"
++    for (const a of this.agents) {
++      const relative = a.fitness - avg;
++      a.brain.score = a.brain.score === undefined ? relative * 0.7 : a.brain.score * 0.6 + relative * 0.4;
++    }
++    const proven = [...this.agents].sort((a, b) => b.brain.score - a.brain.score);
++
++    // Chỉ thay nhà vô địch khi ứng viên thi tốt hơn trên cùng bộ bài → bộ não lưu không bị tụt lùi
++    if (!this.champion || this.generation % VAL_EVERY === 0) {
++      if (this.champion && this.championScore === undefined) this.championScore = validate(this.champion, this.scenarios);
++      const challenger = proven[0].brain.clone();
++      const score = validate(challenger, this.scenarios);
++      if (!this.champion || score > this.championScore) {
++        this.champion = challenger;
++        this.championScore = score;
++        console.log(`[Gen ${this.generation}] Nhà vô địch mới, điểm thi ${score.toFixed(1)}/${VAL_COUNT}`);
++      }
++    }
++
++    const promoted = killRate >= (this.level < 3 ? 0.7 : 0.55) && this.level < MAX_LEVEL && this.generation - this.levelStart >= 8;
++    saveBest(this.champion, {
++      generation: this.generation,
++      fitness: Math.round(best.fitness),
++      level: this.level + (promoted ? 1 : 0),
++    });
++    if (promoted) {
++      this.level += 1;
++      this.levelStart = this.generation;
++      console.log(`%c↑ Tăng độ khó: ${LEVEL_NAMES[this.level]}`, 'color:#059669;font-weight:bold');
++    }
++
++    // Thế hệ mới: elitism + lai tạo (tournament) + đột biến + vài con ngẫu nhiên
++    const pool = proven.slice(0, 12);
++    const pick = () => {
++      const i = Math.floor(Math.random() * pool.length);
++      const j = Math.floor(Math.random() * pool.length);
++      return pool[Math.min(i, j)].brain;
++    };
++    const next = proven.slice(0, ELITES).map((a) => a.brain);
++    while (next.length < this.popSize - 2) {
++      // Lai ghép ít (dễ phá mạng), đột biến nhẹ trên mọi trọng số là chính
++      const child = Math.random() < 0.15 ? pick().crossover(pick()) : pick();
++      const big = Math.random() < 0.2;
++      next.push(child.cloneMutated(big ? 0.15 : 1, big ? 0.5 : 0.06));
++    }
++    while (next.length < this.popSize) next.push(new NeuralNet());
++
++    this.generation += 1;
++    this.startGeneration(next);
++  }
++}
+diff --git a/src/components/FpsCounter.tsx b/src/components/FpsCounter.tsx
+new file mode 100644
+index 0000000..0cbb78b
+--- /dev/null
++++ b/src/components/FpsCounter.tsx
+@@ -0,0 +1,32 @@
++import { useEffect, useRef } from 'react';
++
++/** Bộ đếm FPS góc màn hình; ghi thẳng vào DOM để không re-render React. */
++export function FpsCounter() {
++  const ref = useRef<HTMLDivElement | null>(null);
++
++  useEffect(() => {
++    let raf = 0;
++    let frames = 0;
++    let start = performance.now();
++    const tick = (now: number) => {
++      raf = requestAnimationFrame(tick);
++      frames += 1;
++      if (now - start >= 500) {
++        if (ref.current) ref.current.textContent = `${Math.round((frames * 1000) / (now - start))} FPS`;
++        frames = 0;
++        start = now;
++      }
++    };
++    raf = requestAnimationFrame(tick);
++    return () => cancelAnimationFrame(raf);
++  }, []);
++
++  return (
++    <div
++      ref={ref}
++      className="font-mono-tabular pointer-events-none fixed bottom-1.5 left-1/2 z-[60] -translate-x-1/2 rounded-lg border border-[#1C2026]/15 bg-[#FAF8F4]/90 px-2 py-0.5 text-[11px] font-bold text-[#6B7280]"
++    >
++      -- FPS
++    </div>
++  );
++}
+diff --git a/src/components/GameCanvas.tsx b/src/components/GameCanvas.tsx
+new file mode 100644
+index 0000000..69e0e4a
+--- /dev/null
++++ b/src/components/GameCanvas.tsx
+@@ -0,0 +1,124 @@
++import { useEffect, useRef, type MutableRefObject } from 'react';
++import type { ClientInputState, GameWorldState, TankState } from '../shared/gameTypes.ts';
++import { computeBotInput } from '../shared/tankEngine.ts';
++import { DT, IDLE, TANK_SPEED, controlFromInput, updateWorld, type Control } from '../game/engine.ts';
++import { beginArena, drawBullet, drawTank, resizeCanvas } from '../game/render.ts';
++import { createPilot, type NeuralNet } from '../ai/brain.js';
++import { soundFx } from '../utils/soundFx.ts';
++
++interface GameCanvasProps {
++  mode: 'attract' | 'local';
++  worldRef: MutableRefObject<GameWorldState | null>;
++  inputRef: MutableRefObject<ClientInputState>;
++  /** Bộ não đã train; null → dùng bot mặc định. */
++  brain?: NeuralNet | null;
++  paused?: boolean;
++  focusTankId?: string | null;
++  onWorldSync?: (world: GameWorldState) => void;
++}
++
++export function GameCanvas(props: GameCanvasProps) {
++  const canvasRef = useRef<HTMLCanvasElement | null>(null);
++  const propsRef = useRef(props);
++  propsRef.current = props;
++
++  useEffect(() => {
++    const canvas = canvasRef.current;
++    const ctx = canvas?.getContext('2d', { alpha: false });
++    if (!canvas || !ctx) return;
++
++    let raf = 0;
++    let last = performance.now();
++    let acc = 0;
++    let signature = '';
++    const pilots = new Map<string, ReturnType<typeof createPilot>>();
++
++    const getControl = (tank: TankState): Control => {
++      const { inputRef, brain } = propsRef.current;
++      const world = propsRef.current.worldRef.current!;
++      if (!tank.isBot) return controlFromInput(tank, inputRef.current);
++      if (brain) {
++        let pilot = pilots.get(tank.id);
++        if (!pilot) pilots.set(tank.id, (pilot = createPilot(brain)));
++        return pilot(world.maze, tank, world.tanks, world.bullets);
++      }
++      return tank.alive ? controlFromInput(tank, computeBotInput(world, tank)) : IDLE;
++    };
++
++    /* update(): vật lý chạy bước cố định 60Hz, độc lập tốc độ khung hình */
++    const update = (world: GameWorldState) => {
++      const events = updateWorld(world, getControl, DT);
++      if (propsRef.current.mode === 'local' && events.length) soundFx.triggerEvents(events);
++    };
++
++    /* draw(): chỉ đọc trạng thái */
++    const draw = (world: GameWorldState, now: number) => {
++      const { mode, focusTankId } = propsRef.current;
++      resizeCanvas(canvas);
++      const compact = canvas.clientWidth < 720 || canvas.clientHeight < 460;
++      const side = compact ? 8 : 20;
++      beginArena(ctx, world.maze, {
++        top: mode === 'attract' ? 16 : compact ? 42 : 60,
++        side,
++        bottom: side,
++        shiftX: mode === 'attract' ? 0.12 : 0,
++      });
++      const time = now * 0.001;
++      for (const b of world.bullets) drawBullet(ctx, b, world.tanks.find((t) => t.id === b.ownerId), time);
++      for (const t of world.tanks) {
++        if (t.alive) drawTank(ctx, t, time, { self: t.id === focusTankId, label: mode !== 'attract' });
++      }
++      ctx.restore();
++    };
++
++    const frame = (now: number) => {
++      raf = requestAnimationFrame(frame);
++      acc = Math.min(acc + (now - last) / 1000, DT * 4);
++      last = now;
++      const { mode, paused, worldRef, onWorldSync, focusTankId } = propsRef.current;
++      const world = worldRef.current;
++      if (!world) return;
++
++      while (!paused && acc >= DT) {
++        acc -= DT;
++        update(world);
++        // Nền menu tự bắt đầu trận mới khi trận demo kết thúc
++        if (mode === 'attract' && world.phase === 'MATCH_END') world.phase = 'PLAYING';
++      }
++      if (paused) acc = 0;
++
++      const self = world.tanks.find((t) => t.id === focusTankId);
++      if (mode === 'local' && !paused && world.phase === 'PLAYING' && self?.alive) {
++        soundFx.updateEngine(true, Math.min(1, Math.hypot(self.vx, self.vy) / TANK_SPEED), self.skinId);
++      } else {
++        soundFx.updateEngine(false, 0);
++      }
++
++      if (onWorldSync) {
++        const next = `${world.phase}|${world.roundNumber}|${world.roundWinnerName}|${world.tanks
++          .map((t) => `${t.score}${t.alive ? 1 : 0}`)
++          .join(',')}`;
++        if (next !== signature) {
++          signature = next;
++          onWorldSync({ ...world, tanks: world.tanks.map((t) => ({ ...t })) });
++        }
++      }
++
++      draw(world, now);
++    };
++    raf = requestAnimationFrame(frame);
++
++    return () => {
++      cancelAnimationFrame(raf);
++      soundFx.stopEngine();
++    };
++  }, []);
++
++  return (
++    <canvas
++      ref={canvasRef}
++      className="block h-full w-full touch-none select-none"
++      aria-label="Sân đấu xe tăng Mr Thank"
++    />
++  );
++}
+diff --git a/src/components/SoloBotModal.tsx b/src/components/SoloBotModal.tsx
+index ced8daf..25e3b59 100644
+--- a/src/components/SoloBotModal.tsx
++++ b/src/components/SoloBotModal.tsx
+@@ -1,13 +1,10 @@
+ import { useEffect, useRef } from 'react';
+-import { Bot, Crosshair, Flag, MapPin, Play, Shield, X } from 'lucide-react';
++import { Bot, Play, X } from 'lucide-react';
+ import type {
+-  GameModeId,
+-  MazeThemeSelection,
+   TankColorId,
+   TankSkinId,
+ } from '../shared/gameTypes.ts';
+ import {
+-  MAZE_THEME_OPTIONS,
+   TANK_PALETTES,
+ } from '../shared/gameTypes.ts';
+ import { drawTankVehicle } from './tankSkinRenderer.ts';
+@@ -17,13 +14,8 @@ interface SoloBotModalProps {
+   playerSkinId: TankSkinId;
+   botCount: number;
+   onBotCountChange: (count: number) => void;
+-  gameMode: GameModeId;
+-  onGameModeChange: (mode: GameModeId) => void;
+   targetScore: number;
+   onTargetScoreChange: (score: number) => void;
+-  mapTheme: MazeThemeSelection;
+-  onMapThemeChange: (theme: MazeThemeSelection) => void;
+-  allowMapSelection: boolean;
+   onStart: () => void;
+   onClose: () => void;
+ }
+@@ -32,13 +24,6 @@ const BOT_PREVIEW_SKINS: TankSkinId[] = ['batmobile', 'f1', 'ufo'];
+ const BOT_PREVIEW_COLORS: TankColorId[] = ['cobalt', 'emerald', 'amber'];
+ const TARGET_SCORES = [3, 5, 7, 10];
+ 
+-const MODE_CHOICES: Array<{ id: GameModeId; label: string; icon: typeof Crosshair }> = [
+-  { id: 'classic', label: 'Cổ điển', icon: Crosshair },
+-  { id: 'control', label: 'Chiếm điểm', icon: MapPin },
+-  { id: 'ctf', label: 'Cướp cờ', icon: Flag },
+-  { id: 'tdm', label: 'Đội', icon: Shield },
+-];
+-
+ function MiniTankCanvas({
+   skinId,
+   color,
+@@ -79,18 +64,11 @@ export function SoloBotModal({
+   playerSkinId,
+   botCount,
+   onBotCountChange,
+-  gameMode,
+-  onGameModeChange,
+   targetScore,
+   onTargetScoreChange,
+-  mapTheme,
+-  onMapThemeChange,
+-  allowMapSelection,
+   onStart,
+   onClose,
+ }: SoloBotModalProps) {
+-  const isTeamMode = gameMode === 'ctf' || gameMode === 'tdm';
+-
+   return (
+     <div
+       className="fixed inset-0 z-40 flex items-center justify-center bg-[#1C2026]/55 p-3 backdrop-blur-[2px] sm:p-5"
+@@ -105,7 +83,7 @@ export function SoloBotModal({
+           <div className="flex items-center gap-2.5">
+             <Bot className="h-5 w-5 shrink-0 text-[#2563EB]" />
+             <h2 className="font-display text-xl font-bold leading-tight text-[#1C2026]">
+-              Đấu Với Bot
++              Chơi với Bot
+             </h2>
+           </div>
+           <button
+@@ -132,11 +110,7 @@ export function SoloBotModal({
+ 
+             <div className="flex flex-wrap items-center justify-center gap-2">
+               {Array.from({ length: botCount }, (_, idx) => {
+-                const botColor: TankColorId = isTeamMode
+-                  ? idx % 2 === 1
+-                    ? 'crimson'
+-                    : 'cobalt'
+-                  : BOT_PREVIEW_COLORS[idx % BOT_PREVIEW_COLORS.length];
++                const botColor: TankColorId = BOT_PREVIEW_COLORS[idx % BOT_PREVIEW_COLORS.length];
+                 return (
+                   <div key={idx} className="flex flex-col items-center gap-1">
+                     <MiniTankCanvas
+@@ -174,31 +148,6 @@ export function SoloBotModal({
+             </div>
+           </div>
+ 
+-          {/* Game Mode */}
+-          <div className="space-y-2 border-t border-[#1C2026]/8 pt-4">
+-            <span className="block text-sm font-semibold text-[#1C2026]">Chế độ</span>
+-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+-              {MODE_CHOICES.map(({ id, label, icon: Icon }) => {
+-                const active = gameMode === id;
+-                return (
+-                  <button
+-                    key={id}
+-                    type="button"
+-                    onClick={() => onGameModeChange(id)}
+-                    className={`flex h-11 items-center justify-center gap-1.5 rounded-xl px-2 text-xs font-bold whitespace-nowrap transition-all ${
+-                      active
+-                        ? 'bg-[#1C2026] text-white shadow-sm'
+-                        : 'bg-[#EAE5DA]/75 text-[#4B5563] hover:bg-[#EAE5DA] hover:text-[#1C2026]'
+-                    }`}
+-                  >
+-                    <Icon className="h-3.5 w-3.5 shrink-0" />
+-                    <span>{label}</span>
+-                  </button>
+-                );
+-              })}
+-            </div>
+-          </div>
+-
+           {/* Target Score */}
+           <div className="space-y-2 border-t border-[#1C2026]/8 pt-4">
+             <span className="block text-sm font-semibold text-[#1C2026]">Điểm thắng</span>
+@@ -220,28 +169,6 @@ export function SoloBotModal({
+             </div>
+           </div>
+ 
+-          {/* Optional hidden-unlocked map theme selector */}
+-          {allowMapSelection && (
+-            <div className="space-y-2 border-t border-[#1C2026]/8 pt-4">
+-              <span className="block text-sm font-semibold text-[#1C2026]">Bản đồ</span>
+-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+-                {MAZE_THEME_OPTIONS.map((opt) => (
+-                  <button
+-                    key={opt.id}
+-                    type="button"
+-                    onClick={() => onMapThemeChange(opt.id as MazeThemeSelection)}
+-                    className={`h-10 rounded-xl px-2.5 text-xs font-bold whitespace-nowrap transition-all ${
+-                      mapTheme === opt.id
+-                        ? 'bg-[#1C2026] text-white shadow-sm'
+-                        : 'bg-[#EAE5DA]/75 text-[#4B5563] hover:bg-[#EAE5DA] hover:text-[#1C2026]'
+-                    }`}
+-                  >
+-                    {opt.label}
+-                  </button>
+-                ))}
+-              </div>
+-            </div>
+-          )}
+         </div>
+ 
+         {/* Footer CTA */}
+diff --git a/src/components/TrainScreen.tsx b/src/components/TrainScreen.tsx
+new file mode 100644
+index 0000000..38ca97f
+--- /dev/null
++++ b/src/components/TrainScreen.tsx
+@@ -0,0 +1,259 @@
++import { useEffect, useRef, useState } from 'react';
++import { Bot, Download, Eye, EyeOff, RotateCcw, Upload, X } from 'lucide-react';
++import { EPISODES, EPISODE_TICKS, LEVEL_NAMES, Trainer } from '../ai/trainer.js';
++import { clearBest, exportBrain, importBrain, NeuralNet } from '../ai/brain.js';
++import { beginArena, drawBullet, drawTank, resizeCanvas } from '../game/render.ts';
++
++const SPEEDS = [
++  { id: 1, label: '1x' },
++  { id: 5, label: '5x' },
++  { id: 10, label: '10x' },
++  { id: 0, label: 'Max' },
++];
++
++const BUTTON =
++  'inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-white px-3 text-xs font-bold text-[#1C2026] shadow-sm transition-colors hover:bg-[#F3EFE6]';
++
++interface Stats {
++  generation: number;
++  episode: number;
++  tick: number;
++  alive: number;
++  best: number;
++  avg: number;
++  level: number;
++  speed: number;
++}
++
++export function TrainScreen({ onExit }: { onExit: () => void }) {
++  const canvasRef = useRef<HTMLCanvasElement | null>(null);
++  const fileRef = useRef<HTMLInputElement | null>(null);
++  const panelRef = useRef<HTMLDivElement | null>(null);
++  const trainerRef = useRef<Trainer | null>(null);
++  if (!trainerRef.current) trainerRef.current = new Trainer();
++
++  const [speed, setSpeed] = useState(5);
++  const [render, setRender] = useState(true);
++  const [topK, setTopK] = useState(5);
++  const [notice, setNotice] = useState('');
++  const [stats, setStats] = useState<Stats | null>(null);
++  const settingsRef = useRef({ speed, render, topK });
++  settingsRef.current = { speed, render, topK };
++
++  useEffect(() => {
++    const canvas = canvasRef.current;
++    const ctx = canvas?.getContext('2d', { alpha: false });
++    const trainer = trainerRef.current!;
++    if (!canvas || !ctx) return;
++
++    let raf = 0;
++    let last = performance.now();
++    let statsAt = last;
++    let ticks = 0;
++    let acc = 0;
++    let fps = 60;
++
++    /* draw(): chỉ vẽ vài agent dẫn đầu */
++    const draw = (now: number) => {
++      resizeCanvas(canvas);
++      beginArena(ctx, trainer.maze, {
++        top: (panelRef.current?.getBoundingClientRect().height ?? 100) + 6, // mê cung luôn nằm dưới bảng điều khiển
++        side: 12,
++        bottom: 28,
++      });
++      const leaders = trainer.leaders(settingsRef.current.topK);
++      const time = now * 0.001;
++      for (let i = leaders.length - 1; i >= 0; i -= 1) {
++        const agent = leaders[i];
++        ctx.globalAlpha = i === 0 ? 1 : 0.35;
++        // Đối thủ tập của mỗi agent là riêng biệt, chỉ vẽ của con dẫn đầu cho dễ nhìn
++        if (i === 0) {
++          for (const b of agent.bullets) drawBullet(ctx, b, b.ownerId === 'agent' ? agent.tank : agent.foe, time);
++          if (agent.foe.alive) drawTank(ctx, agent.foe, time);
++        }
++        if (agent.tank.alive) drawTank(ctx, agent.tank, time, { self: i === 0 });
++      }
++      ctx.restore();
++    };
++
++    const frame = (now: number) => {
++      raf = requestAnimationFrame(frame);
++      const elapsed = Math.min(0.1, Math.max(0.001, (now - last) / 1000));
++      last = now;
++      fps = fps * 0.95 + (1 / elapsed) * 0.05;
++      trainer.fps = fps;
++      const { speed: mult, render: visible } = settingsRef.current;
++
++      // update(): số tick theo hệ số tốc độ, giới hạn thời gian để giao diện không bị đơ
++      acc = mult === 0 ? Infinity : Math.min(acc + elapsed * 60 * mult, mult * 4);
++      const deadline = performance.now() + (mult === 0 && !visible ? 30 : 14);
++      while (acc >= 1) {
++        trainer.update();
++        acc -= 1;
++        ticks += 1;
++        if (performance.now() > deadline) break;
++      }
++
++      if (visible) draw(now);
++
++      if (now - statsAt >= 250) {
++        setStats({
++          generation: trainer.generation,
++          episode: trainer.episode + 1,
++          tick: trainer.tick,
++          alive: trainer.aliveCount,
++          best: trainer.lastBest,
++          avg: trainer.lastAvg,
++          level: trainer.level,
++          speed: ticks / ((now - statsAt) / 1000) / 60,
++        });
++        statsAt = now;
++        ticks = 0;
++      }
++    };
++    raf = requestAnimationFrame(frame);
++    return () => cancelAnimationFrame(raf);
++  }, []);
++
++  useEffect(() => {
++    const onKey = (e: KeyboardEvent) => {
++      if (e.ctrlKey || e.metaKey || e.altKey) return;
++      if (e.code === 'KeyH') setRender((r) => !r);
++      else if (e.code === 'Digit1') setSpeed(1);
++      else if (e.code === 'Digit2') setSpeed(5);
++      else if (e.code === 'Digit3') setSpeed(10);
++      else if (e.code === 'Digit4') setSpeed(0);
++      else if (e.code === 'Escape') onExit();
++    };
++    window.addEventListener('keydown', onKey);
++    return () => window.removeEventListener('keydown', onKey);
++  }, [onExit]);
++
++  const handleExport = () => {
++    const json = exportBrain();
++    if (!json) {
++      setNotice('Chưa có bộ não nào — chờ hết thế hệ đầu tiên.');
++      return;
++    }
++    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
++    const a = document.createElement('a');
++    a.href = url;
++    a.download = `tank-brain-gen${trainerRef.current!.generation - 1}.json`;
++    a.click();
++    URL.revokeObjectURL(url);
++    void navigator.clipboard?.writeText(json).catch(() => {});
++    setNotice('Đã tải file JSON (và chép vào clipboard nếu trình duyệt cho phép).');
++  };
++
++  const handleImport = async (file: File | undefined) => {
++    if (!file) return;
++    try {
++      const data = importBrain(await file.text());
++      trainerRef.current!.inject(NeuralNet.fromJSON(data));
++      setNotice('Đã nhập bộ não và đưa vào quần thể.');
++    } catch (err) {
++      setNotice(`Không nhập được: ${err instanceof Error ? err.message : 'file lỗi'}`);
++    }
++  };
++
++  const handleReset = (instinct: boolean) => {
++    if (!window.confirm('Xoá bộ não đã lưu và train lại từ đầu?')) return;
++    clearBest();
++    trainerRef.current!.reset(false, instinct);
++    setNotice(instinct ? 'Train lại từ bản năng cơ bản.' : 'Train lại hoàn toàn ngẫu nhiên (sẽ lâu giỏi hơn nhiều).');
++  };
++
++  return (
++    <div className="relative h-full w-full">
++      <canvas ref={canvasRef} className="block h-full w-full" aria-label="Sân train AI" />
++
++      {!render && (
++        <div className="absolute inset-0 flex items-center justify-center bg-[#EAE5DA] px-4 text-center">
++          <div className="rounded-2xl bg-[#FAF8F4] p-6 shadow-lg">
++            <p className="font-display text-xl font-bold text-[#1C2026]">Đang train ở chế độ headless</p>
++            <p className="font-mono-tabular mt-2 text-sm text-[#6B7280]">
++              Thế hệ {stats?.generation ?? 1} · {stats ? stats.speed.toFixed(0) : 0}x thời gian thực
++            </p>
++            <p className="mt-2 text-xs text-[#6B7280]">Nhấn H để bật lại hình</p>
++          </div>
++        </div>
++      )}
++
++      <div ref={panelRef} className="absolute inset-x-0 top-0 flex flex-col gap-1.5 px-2.5 pt-1.5 sm:px-6 sm:pt-3 [@media(max-height:500px)]:[zoom:0.68]">
++        <div className="flex flex-wrap items-center justify-between gap-2">
++          <div className="flex items-center gap-2 rounded-xl border border-[#1C2026]/15 bg-[#FAF8F4]/95 px-3 py-1.5 shadow-md">
++            <Bot className="h-4 w-4 text-[#2563EB]" />
++            <span className="font-display text-sm font-bold text-[#1C2026]">Train AI</span>
++            <span className="font-mono-tabular text-xs font-bold text-[#6B7280]">
++              Gen {stats?.generation ?? 1} · Trận {stats?.episode ?? 1}/{EPISODES} · {stats?.tick ?? 0}/{EPISODE_TICKS} · Sống{' '}
++              {stats?.alive ?? 0}
++            </span>
++          </div>
++
++          <div className="flex flex-wrap items-center gap-1.5">
++            <div className="grid grid-cols-4 gap-1 rounded-xl bg-[#DDD7C9] p-1">
++              {SPEEDS.map((s, i) => (
++                <button
++                  key={s.label}
++                  type="button"
++                  title={`Phím ${i + 1}`}
++                  onClick={() => setSpeed(s.id)}
++                  className={`h-8 rounded-lg px-2.5 font-display text-sm font-bold transition-all ${
++                    speed === s.id ? 'bg-[#1C2026] text-white shadow-sm' : 'text-[#4B5563] hover:text-[#1C2026]'
++                  }`}
++                >
++                  {s.label}
++                </button>
++              ))}
++            </div>
++            <button type="button" className={BUTTON} onClick={() => setRender((r) => !r)} title="Phím H">
++              {render ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
++              <span>{render ? 'Tắt hình' : 'Bật hình'}</span>
++            </button>
++            <button type="button" className={BUTTON} onClick={() => setTopK((k) => (k === 1 ? 5 : 1))}>
++              {topK === 1 ? 'Top 1' : 'Top 5'}
++            </button>
++            <button
++              type="button"
++              onClick={onExit}
++              className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#D93829] text-white shadow-sm transition-colors hover:bg-[#B91C1C]"
++              aria-label="Về màn hình chính"
++            >
++              <X className="h-5 w-5" />
++            </button>
++          </div>
++        </div>
++
++        <div className="flex flex-wrap items-center gap-1.5">
++          <span className="font-mono-tabular rounded-xl border border-[#1C2026]/15 bg-[#FAF8F4]/95 px-3 py-2 text-xs font-bold text-[#1C2026] shadow-sm">
++            Best {(stats?.best ?? 0).toFixed(0)} · Avg {(stats?.avg ?? 0).toFixed(0)} · Đối thủ: {LEVEL_NAMES[stats?.level ?? 0]} ·{' '}
++            {(stats?.speed ?? 0).toFixed(1)}x
++          </span>
++          <button type="button" className={BUTTON} onClick={handleExport}>
++            <Download className="h-4 w-4" /> Export
++          </button>
++          <button type="button" className={BUTTON} onClick={() => fileRef.current?.click()}>
++            <Upload className="h-4 w-4" /> Import
++          </button>
++          <button type="button" className={BUTTON} onClick={() => handleReset(true)}>
++            <RotateCcw className="h-4 w-4" /> Reset
++          </button>
++          <button type="button" className={BUTTON} onClick={() => handleReset(false)}>
++            Reset ngẫu nhiên
++          </button>
++          <input
++            ref={fileRef}
++            type="file"
++            accept=".json,application/json"
++            className="hidden"
++            onChange={(e) => {
++              void handleImport(e.target.files?.[0]);
++              e.target.value = '';
++            }}
++          />
++        </div>
++        {notice && <p className="w-fit rounded-lg bg-[#1C2026]/85 px-2.5 py-1 text-xs text-[#F7F4ED]">{notice}</p>}
++      </div>
++    </div>
++  );
++}
+diff --git a/src/game/engine.ts b/src/game/engine.ts
+new file mode 100644
+index 0000000..4260c03
+--- /dev/null
++++ b/src/game/engine.ts
+@@ -0,0 +1,671 @@
++/**
++ * Lõi vật lý/logic tối giản: tường, xe tăng, đạn. KHÔNG có code vẽ.
++ * Dùng chung cho chế độ "Chơi với Bot", nền menu và Train AI.
++ */
++import type {
++  BulletState,
++  ClientInputState,
++  GameEvent,
++  GameWorldState,
++  MatchConfig,
++  MazeData,
++  TankColorId,
++  TankSkinId,
++  TankState,
++  WallRect,
++} from '../shared/gameTypes.ts';
++
++export const DT = 1 / 60;
++export const CELL = 72;
++export const COLS = 12;
++export const ROWS = 8;
++export const WALL_T = 6;
++export const TANK_RADIUS = 15;
++export const BARREL_LENGTH = 23;
++export const TANK_SPEED = 150;
++export const REVERSE_MULT = 0.72;
++export const TURN_SPEED = 3.45;
++export const BULLET_SPEED = 215;
++export const BULLET_RADIUS = 4.5;
++export const BULLET_TTL = 9.5;
++export const MAX_BULLETS = 5;
++export const FIRE_COOLDOWN = 0.22;
++const SELF_GRACE = 0.3;
++
++/** Lệnh điều khiển chung cho người, bot và AI. */
++export interface Control {
++  throttle: number; // -0.72 (lùi) .. 1 (tiến)
++  turn: number; // -1 .. 1 (joystick cảm ứng có thể tới 1.85)
++  fire: boolean;
++}
++
++export const IDLE: Control = { throttle: 0, turn: 0, fire: false };
++
++export const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
++
++export function normalizeAngle(a: number): number {
++  while (a > Math.PI) a -= Math.PI * 2;
++  while (a < -Math.PI) a += Math.PI * 2;
++  return a;
++}
++
++/* ───────────────────────── Mê cung ───────────────────────── */
++
++function openCount(m: { hWalls: boolean[][]; vWalls: boolean[][] }, c: number, r: number): number {
++  return (
++    (m.hWalls[r][c] ? 0 : 1) +
++    (m.hWalls[r + 1][c] ? 0 : 1) +
++    (m.vWalls[r][c] ? 0 : 1) +
++    (m.vWalls[r][c + 1] ? 0 : 1)
++  );
++}
++
++/** Gộp các đoạn tường thẳng hàng thành một hình chữ nhật để giảm số phép va chạm. */
++function buildWalls(cols: number, rows: number, h: boolean[][], v: boolean[][]): WallRect[] {
++  const walls: WallRect[] = [];
++  for (let r = 0; r <= rows; r += 1) {
++    for (let c = 0; c < cols; c += 1) {
++      if (!h[r][c]) continue;
++      const start = c;
++      while (c + 1 < cols && h[r][c + 1]) c += 1;
++      walls.push({
++        x: start * CELL - WALL_T / 2,
++        y: r * CELL - WALL_T / 2,
++        w: (c - start + 1) * CELL + WALL_T,
++        h: WALL_T,
++      });
++    }
++  }
++  for (let c = 0; c <= cols; c += 1) {
++    for (let r = 0; r < rows; r += 1) {
++      if (!v[r][c]) continue;
++      const start = r;
++      while (r + 1 < rows && v[r + 1][c]) r += 1;
++      walls.push({
++        x: c * CELL - WALL_T / 2,
++        y: start * CELL - WALL_T / 2,
++        w: WALL_T,
++        h: (r - start + 1) * CELL + WALL_T,
++      });
++    }
++  }
++  return walls;
++}
++
++/**
++ * DFS "cây sinh trưởng" (nhiều nhánh cụt, ngóc ngách) rồi chỉ mở thêm ít tường.
++ * Mọi ô luôn thông nhau vì việc mở tường không bao giờ tạo vùng kín.
++ */
++export function generateMaze(cols = COLS, rows = ROWS): MazeData {
++  const hWalls = Array.from({ length: rows + 1 }, () => new Array<boolean>(cols).fill(true));
++  const vWalls = Array.from({ length: rows }, () => new Array<boolean>(cols + 1).fill(true));
++  const seen = new Uint8Array(cols * rows);
++  const first = Math.floor(Math.random() * cols * rows);
++  seen[first] = 1;
++  const active = [first];
++
++  while (active.length) {
++    // 75% đi sâu (hành lang dài), 25% rẽ nhánh từ ô bất kỳ (nhiều ngóc ngách)
++    const idx = Math.random() < 0.75 ? active.length - 1 : Math.floor(Math.random() * active.length);
++    const cur = active[idx];
++    const c = cur % cols;
++    const r = Math.floor(cur / cols);
++    const next: number[] = [];
++    if (r > 0 && !seen[cur - cols]) next.push(cur - cols);
++    if (r < rows - 1 && !seen[cur + cols]) next.push(cur + cols);
++    if (c > 0 && !seen[cur - 1]) next.push(cur - 1);
++    if (c < cols - 1 && !seen[cur + 1]) next.push(cur + 1);
++    if (!next.length) {
++      active.splice(idx, 1);
++      continue;
++    }
++    const n = next[Math.floor(Math.random() * next.length)];
++    if (n === cur - cols) hWalls[r][c] = false;
++    else if (n === cur + cols) hWalls[r + 1][c] = false;
++    else if (n === cur - 1) vWalls[r][c] = false;
++    else vWalls[r][c + 1] = false;
++    seen[n] = 1;
++    active.push(n);
++  }
++
++  // Mở bớt khoảng 45% ngõ cụt + 6% tường ngẫu nhiên để có đường vòng và góc bắn nảy
++  const maze = { hWalls, vWalls };
++  for (let r = 0; r < rows; r += 1) {
++    for (let c = 0; c < cols; c += 1) {
++      if (openCount(maze, c, r) !== 1 || Math.random() > 0.45) continue;
++      const options: Array<() => void> = [];
++      if (r > 0 && hWalls[r][c]) options.push(() => (hWalls[r][c] = false));
++      if (r < rows - 1 && hWalls[r + 1][c]) options.push(() => (hWalls[r + 1][c] = false));
++      if (c > 0 && vWalls[r][c]) options.push(() => (vWalls[r][c] = false));
++      if (c < cols - 1 && vWalls[r][c + 1]) options.push(() => (vWalls[r][c + 1] = false));
++      options[Math.floor(Math.random() * options.length)]?.();
++    }
++  }
++  for (let r = 1; r < rows; r += 1) {
++    for (let c = 0; c < cols; c += 1) if (Math.random() < 0.06) hWalls[r][c] = false;
++  }
++  for (let r = 0; r < rows; r += 1) {
++    for (let c = 1; c < cols; c += 1) if (Math.random() < 0.06) vWalls[r][c] = false;
++  }
++
++  return {
++    cols,
++    rows,
++    cellSize: CELL,
++    wallThickness: WALL_T,
++    width: cols * CELL,
++    height: rows * CELL,
++    hWalls,
++    vWalls,
++    walls: buildWalls(cols, rows, hWalls, vWalls),
++    theme: 'classic',
++  };
++}
++
++/* ───────────────────────── Truy vấn mê cung ───────────────────────── */
++
++const bucketCache = new WeakMap<MazeData, WallRect[][]>();
++
++/** Chỉ các tường gần ô chứa (x, y) — tránh duyệt toàn bộ mê cung mỗi tick. */
++function wallsNear(maze: MazeData, x: number, y: number): WallRect[] {
++  let buckets = bucketCache.get(maze);
++  if (!buckets) {
++    const m = 30;
++    buckets = [];
++    for (let r = 0; r < maze.rows; r += 1) {
++      for (let c = 0; c < maze.cols; c += 1) {
++        const x0 = c * maze.cellSize - m;
++        const y0 = r * maze.cellSize - m;
++        const x1 = (c + 1) * maze.cellSize + m;
++        const y1 = (r + 1) * maze.cellSize + m;
++        buckets.push(maze.walls.filter((w) => w.x < x1 && w.x + w.w > x0 && w.y < y1 && w.y + w.h > y0));
++      }
++    }
++    bucketCache.set(maze, buckets);
++  }
++  return buckets[cellIndex(maze, x, y)];
++}
++
++export function cellIndex(maze: MazeData, x: number, y: number): number {
++  const c = clamp(Math.floor(x / maze.cellSize), 0, maze.cols - 1);
++  const r = clamp(Math.floor(y / maze.cellSize), 0, maze.rows - 1);
++  return r * maze.cols + c;
++}
++
++/** Tia cảm biến: khoảng cách tới tường đầu tiên, duyệt theo lưới (DDA) nên rất rẻ. */
++export function raycast(maze: MazeData, x: number, y: number, angle: number, maxDist: number): number {
++  const cs = maze.cellSize;
++  const dx = Math.cos(angle);
++  const dy = Math.sin(angle);
++  let c = clamp(Math.floor(x / cs), 0, maze.cols - 1);
++  let r = clamp(Math.floor(y / cs), 0, maze.rows - 1);
++  const stepC = dx > 0 ? 1 : -1;
++  const stepR = dy > 0 ? 1 : -1;
++  const deltaX = Math.abs(dx) < 1e-9 ? Infinity : cs / Math.abs(dx);
++  const deltaY = Math.abs(dy) < 1e-9 ? Infinity : cs / Math.abs(dy);
++  let tX = deltaX === Infinity ? Infinity : ((dx > 0 ? (c + 1) * cs - x : x - c * cs) / cs) * deltaX;
++  let tY = deltaY === Infinity ? Infinity : ((dy > 0 ? (r + 1) * cs - y : y - r * cs) / cs) * deltaY;
++
++  for (;;) {
++    if (tX < tY) {
++      if (tX >= maxDist) return maxDist;
++      if (maze.vWalls[r][dx > 0 ? c + 1 : c]) return Math.max(0, tX - WALL_T / 2);
++      c += stepC;
++      tX += deltaX;
++    } else {
++      if (tY >= maxDist) return maxDist;
++      if (maze.hWalls[dy > 0 ? r + 1 : r][c]) return Math.max(0, tY - WALL_T / 2);
++      r += stepR;
++      tY += deltaY;
++    }
++    if (c < 0 || r < 0 || c >= maze.cols || r >= maze.rows) return maxDist;
++  }
++}
++
++export function hasLineOfSight(maze: MazeData, x1: number, y1: number, x2: number, y2: number): boolean {
++  const d = Math.hypot(x2 - x1, y2 - y1);
++  if (d < 1) return true;
++  const angle = Math.atan2(y2 - y1, x2 - x1);
++  // Hai tia ở hai mép viên đạn: tránh bắn quẹt góc tường rồi dội về mình
++  const ox = (-(y2 - y1) / d) * BULLET_RADIUS;
++  const oy = ((x2 - x1) / d) * BULLET_RADIUS;
++  return raycast(maze, x1 + ox, y1 + oy, angle, d) >= d - 0.5 && raycast(maze, x1 - ox, y1 - oy, angle, d) >= d - 0.5;
++}
++
++const fieldCache = new WeakMap<MazeData, Map<number, Int16Array>>();
++
++/** Khoảng cách (số ô) từ mọi ô tới ô đích, có cache. */
++export function distanceField(maze: MazeData, target: number): Int16Array {
++  let byTarget = fieldCache.get(maze);
++  if (!byTarget) fieldCache.set(maze, (byTarget = new Map()));
++  let field = byTarget.get(target);
++  if (field) return field;
++  field = new Int16Array(maze.cols * maze.rows).fill(-1);
++  field[target] = 0;
++  const queue = [target];
++  for (let head = 0; head < queue.length; head += 1) {
++    for (const n of neighbors(maze, queue[head])) {
++      if (field[n] < 0) {
++        field[n] = field[queue[head]] + 1;
++        queue.push(n);
++      }
++    }
++  }
++  byTarget.set(target, field);
++  return field;
++}
++
++export function neighbors(maze: MazeData, i: number): number[] {
++  const c = i % maze.cols;
++  const r = Math.floor(i / maze.cols);
++  const out: number[] = [];
++  if (!maze.hWalls[r][c] && r > 0) out.push(i - maze.cols);
++  if (!maze.hWalls[r + 1][c] && r < maze.rows - 1) out.push(i + maze.cols);
++  if (!maze.vWalls[r][c] && c > 0) out.push(i - 1);
++  if (!maze.vWalls[r][c + 1] && c < maze.cols - 1) out.push(i + 1);
++  return out;
++}
++
++export function cellCenter(maze: MazeData, i: number): { x: number; y: number } {
++  return {
++    x: ((i % maze.cols) + 0.5) * maze.cellSize,
++    y: (Math.floor(i / maze.cols) + 0.5) * maze.cellSize,
++  };
++}
++
++/** Điểm cần hướng tới để đi từ (x, y) đến mục tiêu mà không xuyên tường. */
++export function waypoint(maze: MazeData, x: number, y: number, tx: number, ty: number) {
++  const from = cellIndex(maze, x, y);
++  const to = cellIndex(maze, tx, ty);
++  if (from === to) return { x: tx, y: ty };
++  const field = distanceField(maze, to);
++  let best = from;
++  for (const n of neighbors(maze, from)) if (field[n] < field[best]) best = n;
++  const p = cellCenter(maze, best);
++  // Chưa canh giữa hành lang thì về tâm ô hiện tại trước để không cạ góc tường
++  const here = cellCenter(maze, from);
++  const offAxis = Math.abs(p.x - here.x) > 1 ? Math.abs(y - here.y) : Math.abs(x - here.x);
++  return offAxis > 14 ? here : p;
++}
++
++/* ───────────────────────── Xe tăng & đạn ───────────────────────── */
++
++export function createTank(id: string, x: number, y: number, angle: number, extra: Partial<TankState> = {}): TankState {
++  return {
++    id,
++    name: id,
++    color: 'crimson',
++    skinId: 'classic',
++    x,
++    y,
++    angle,
++    vx: 0,
++    vy: 0,
++    alive: true,
++    score: 0,
++    isBot: false,
++    botDifficulty: 'normal',
++    activePowerUp: null,
++    powerUpAmmo: 0,
++    hasShield: false,
++    maxBullets: MAX_BULLETS,
++    cooldown: 0,
++    recoil: 0,
++    invulnerableTimer: 0.6,
++    ...extra,
++  };
++}
++
++export function controlFromInput(tank: TankState, inp: ClientInputState): Control {
++  const jx = inp.joyX ?? 0;
++  const jy = inp.joyY ?? 0;
++  const mag = Math.hypot(jx, jy);
++  if (mag > 0.14) {
++    const diff = normalizeAngle(Math.atan2(jy, jx) - tank.angle);
++    return {
++      turn: clamp(diff / (TURN_SPEED * DT), -1.85, 1.85),
++      throttle: Math.min(1, mag) * Math.max(0.12, Math.cos(diff)),
++      fire: inp.fire,
++    };
++  }
++  return {
++    turn: (inp.right ? 1 : 0) - (inp.left ? 1 : 0),
++    throttle: (inp.up ? 1 : 0) - (inp.down ? REVERSE_MULT : 0),
++    fire: inp.fire,
++  };
++}
++
++/** Di chuyển 1 tick. Trả về true nếu xe đụng tường. */
++export function moveTank(tank: TankState, ctl: Control, maze: MazeData, dt: number): boolean {
++  if (tank.cooldown > 0) tank.cooldown -= dt;
++  if (tank.recoil > 0) tank.recoil = Math.max(0, tank.recoil - dt * 6);
++  if (tank.invulnerableTimer > 0) tank.invulnerableTimer -= dt;
++
++  tank.angle = normalizeAngle(tank.angle + ctl.turn * TURN_SPEED * dt);
++  tank.vx = Math.cos(tank.angle) * TANK_SPEED * ctl.throttle;
++  tank.vy = Math.sin(tank.angle) * TANK_SPEED * ctl.throttle;
++  tank.x += tank.vx * dt;
++  tank.y += tank.vy * dt;
++  return resolveWalls(tank, maze);
++}
++
++export function resolveWalls(tank: TankState, maze: MazeData): boolean {
++  let bumped = false;
++  const walls = wallsNear(maze, tank.x, tank.y);
++  for (let pass = 0; pass < 2; pass += 1) {
++    for (let i = 0; i < walls.length; i += 1) {
++      const w = walls[i];
++      const cx = clamp(tank.x, w.x, w.x + w.w);
++      const cy = clamp(tank.y, w.y, w.y + w.h);
++      const dx = tank.x - cx;
++      const dy = tank.y - cy;
++      const d2 = dx * dx + dy * dy;
++      if (d2 >= TANK_RADIUS * TANK_RADIUS || d2 < 1e-6) continue;
++      const d = Math.sqrt(d2);
++      tank.x += (dx / d) * (TANK_RADIUS - d);
++      tank.y += (dy / d) * (TANK_RADIUS - d);
++      bumped = true;
++    }
++  }
++  const min = TANK_RADIUS + WALL_T / 2;
++  tank.x = clamp(tank.x, min, maze.width - min);
++  tank.y = clamp(tank.y, min, maze.height - min);
++  return bumped;
++}
++
++interface Hit {
++  t: number;
++  nx: number;
++  ny: number;
++}
++
++/** Đoạn thẳng (x,y)+(dx,dy) cắt tường (đã nở thêm bán kính đạn). */
++function sweep(x: number, y: number, dx: number, dy: number, walls: WallRect[], e: number): Hit | null {
++  let best: Hit | null = null;
++  for (let i = 0; i < walls.length; i += 1) {
++    const w = walls[i];
++    let tmin = -Infinity;
++    let tmax = Infinity;
++    let nx = 0;
++    let ny = 0;
++    if (dx !== 0) {
++      const a = (w.x - e - x) / dx;
++      const b = (w.x + w.w + e - x) / dx;
++      tmin = Math.min(a, b);
++      tmax = Math.max(a, b);
++      nx = dx > 0 ? -1 : 1;
++    } else if (x <= w.x - e || x >= w.x + w.w + e) continue;
++    if (dy !== 0) {
++      const a = (w.y - e - y) / dy;
++      const b = (w.y + w.h + e - y) / dy;
++      const lo = Math.min(a, b);
++      if (lo > tmin) {
++        tmin = lo;
++        nx = 0;
++        ny = dy > 0 ? -1 : 1;
++      }
++      tmax = Math.min(tmax, Math.max(a, b));
++    } else if (y <= w.y - e || y >= w.y + w.h + e) continue;
++    if (tmin > tmax || tmin < 0 || tmin > 1) continue;
++    if (!best || tmin < best.t) best = { t: tmin, nx, ny };
++  }
++  return best;
++}
++
++let bulletSeq = 0;
++
++export function tryFire(tank: TankState, bullets: BulletState[], maze: MazeData): BulletState | null {
++  if (tank.cooldown > 0) return null;
++  let owned = 0;
++  for (let i = 0; i < bullets.length; i += 1) if (bullets[i].ownerId === tank.id) owned += 1;
++  if (owned >= tank.maxBullets) return null;
++
++  let vx = Math.cos(tank.angle) * BULLET_SPEED;
++  let vy = Math.sin(tank.angle) * BULLET_SPEED;
++  const dx = Math.cos(tank.angle) * BARREL_LENGTH;
++  const dy = Math.sin(tank.angle) * BARREL_LENGTH;
++  let t = 1;
++  // Nòng cắm vào tường: đạn dội ngược ngay
++  const hit = sweep(tank.x, tank.y, dx, dy, wallsNear(maze, tank.x, tank.y), BULLET_RADIUS);
++  if (hit) {
++    t = Math.max(0.05, hit.t - 0.05);
++    if (hit.nx) vx = -vx;
++    else vy = -vy;
++  }
++  const bullet: BulletState = {
++    id: `b${(bulletSeq += 1)}`,
++    ownerId: tank.id,
++    color: tank.color,
++    kind: 'standard',
++    x: tank.x + dx * t,
++    y: tank.y + dy * t,
++    vx,
++    vy,
++    radius: BULLET_RADIUS,
++    ttl: BULLET_TTL,
++    maxTtl: BULLET_TTL,
++    bounces: 0,
++    selfGrace: SELF_GRACE,
++  };
++  bullets.push(bullet);
++  tank.cooldown = FIRE_COOLDOWN;
++  tank.recoil = 1;
++  return bullet;
++}
++
++/** Tiến đạn 1 tick: nảy tường, trúng xe thì xoá đạn và gọi onHit. */
++export function stepBullets(
++  bullets: BulletState[],
++  tanks: TankState[],
++  maze: MazeData,
++  dt: number,
++  onHit: (tank: TankState, bullet: BulletState) => void,
++  onBounce?: (bullet: BulletState) => void
++): void {
++  const reach = TANK_RADIUS + BULLET_RADIUS;
++  for (let i = bullets.length - 1; i >= 0; i -= 1) {
++    const b = bullets[i];
++    b.ttl -= dt;
++    if (b.selfGrace > 0) b.selfGrace -= dt;
++    if (b.ttl <= 0) {
++      bullets.splice(i, 1);
++      continue;
++    }
++    let remaining = dt;
++    for (let sub = 0; sub < 3 && remaining > 1e-6; sub += 1) {
++      const dx = b.vx * remaining;
++      const dy = b.vy * remaining;
++      const wall = sweep(b.x, b.y, dx, dy, wallsNear(maze, b.x, b.y), b.radius);
++      const tWall = wall ? wall.t : 1;
++      const len2 = dx * dx + dy * dy;
++
++      let victim: TankState | null = null;
++      let victimT = tWall + 1e-6;
++      for (let k = 0; k < tanks.length; k += 1) {
++        const tank = tanks[k];
++        if (!tank.alive || (tank.id === b.ownerId && b.selfGrace > 0)) continue;
++        const t = clamp(((tank.x - b.x) * dx + (tank.y - b.y) * dy) / len2, 0, 1);
++        const ex = tank.x - b.x - dx * t;
++        const ey = tank.y - b.y - dy * t;
++        if (t < victimT && ex * ex + ey * ey <= reach * reach) {
++          victim = tank;
++          victimT = t;
++        }
++      }
++      if (victim) {
++        bullets.splice(i, 1);
++        onHit(victim, b);
++        break;
++      }
++      if (!wall) {
++        b.x += dx;
++        b.y += dy;
++        break;
++      }
++      b.x += dx * wall.t + wall.nx * 0.4;
++      b.y += dy * wall.t + wall.ny * 0.4;
++      if (wall.nx) b.vx = -b.vx;
++      else b.vy = -b.vy;
++      b.bounces += 1;
++      b.selfGrace = 0;
++      remaining *= 1 - wall.t;
++      onBounce?.(b);
++    }
++  }
++}
++
++/* ───────────────────────── Trận đấu (Chơi với Bot) ───────────────────────── */
++
++export interface Seed {
++  id: string;
++  name: string;
++  color?: TankColorId;
++  skinId?: TankSkinId;
++  avatarId?: TankState['avatarId'];
++  isBot: boolean;
++}
++
++const BOT_COLORS: TankColorId[] = ['crimson', 'cobalt', 'emerald', 'amber'];
++
++/** 4 góc bản đồ; nòng quay về phía lối đi đang mở nên không bị kẹt lúc spawn. */
++function spawnTanks(maze: MazeData, tanks: TankState[]): void {
++  const cells = [0, maze.cols * maze.rows - 1, maze.cols - 1, (maze.rows - 1) * maze.cols];
++  tanks.forEach((tank, i) => {
++    const cell = cells[i % cells.length];
++    const p = cellCenter(maze, cell);
++    const q = cellCenter(maze, neighbors(maze, cell)[0]);
++    Object.assign(tank, {
++      x: p.x,
++      y: p.y,
++      angle: Math.atan2(q.y - p.y, q.x - p.x),
++      vx: 0,
++      vy: 0,
++      alive: true,
++      cooldown: 0.25,
++      recoil: 0,
++      invulnerableTimer: 0.6,
++    });
++  });
++}
++
++export function createWorld(seeds: Seed[], targetScore: number): GameWorldState {
++  const maze = generateMaze();
++  const tanks = seeds.map((s, i) =>
++    createTank(s.id, 0, 0, 0, { ...s, color: s.color ?? BOT_COLORS[i % BOT_COLORS.length] })
++  );
++  spawnTanks(maze, tanks);
++  const config: MatchConfig = {
++    targetScore,
++    powerUpsEnabled: false,
++    friendlyFire: true,
++    mazeScale: 'standard',
++    gameMode: 'classic',
++  };
++  return {
++    tick: 0,
++    phase: 'PLAYING',
++    phaseTimer: 0,
++    roundNumber: 1,
++    gameMode: 'classic',
++    config,
++    maze,
++    tanks,
++    bullets: [],
++    powerUps: [],
++    powerUpSpawnTimer: 0,
++    roundWinnerId: null,
++    roundWinnerName: null,
++    matchWinnerId: null,
++    matchWinnerName: null,
++    throneTankId: null,
++    pendingThroneTankId: null,
++  };
++}
++
++let eventSeq = 0;
++
++export function updateWorld(
++  world: GameWorldState,
++  getControl: (tank: TankState) => Control,
++  dt = DT
++): GameEvent[] {
++  const events: GameEvent[] = [];
++  world.tick += 1;
++  if (world.phase === 'MATCH_END' || world.phase === 'WAITING') return events;
++
++  const emit = (type: GameEvent['type'], x: number, y: number, extra: Partial<GameEvent> = {}) =>
++    events.push({ id: `e${(eventSeq += 1)}`, type, x, y, ...extra });
++
++  if (world.phase === 'PLAYING') {
++    for (const tank of world.tanks) {
++      if (!tank.alive) continue;
++      const ctl = getControl(tank);
++      moveTank(tank, ctl, world.maze, dt);
++      if (ctl.fire && tryFire(tank, world.bullets, world.maze)) {
++        emit('shot', tank.x, tank.y, { color: tank.color, skinId: tank.skinId });
++      }
++    }
++    // Xe đẩy nhau, sau đó đẩy lại khỏi tường
++    for (let i = 0; i < world.tanks.length; i += 1) {
++      const a = world.tanks[i];
++      for (let j = i + 1; j < world.tanks.length; j += 1) {
++        const b = world.tanks[j];
++        if (!a.alive || !b.alive) continue;
++        const dx = b.x - a.x;
++        const dy = b.y - a.y;
++        const d = Math.hypot(dx, dy);
++        if (d >= TANK_RADIUS * 2 || d < 0.01) continue;
++        const push = (TANK_RADIUS * 2 - d) / 2 / d;
++        a.x -= dx * push;
++        a.y -= dy * push;
++        b.x += dx * push;
++        b.y += dy * push;
++        resolveWalls(a, world.maze);
++        resolveWalls(b, world.maze);
++      }
++    }
++  }
++
++  stepBullets(
++    world.bullets,
++    world.tanks,
++    world.maze,
++    dt,
++    (tank) => {
++      if (tank.invulnerableTimer > 0) return;
++      tank.alive = false;
++      emit('explosion', tank.x, tank.y, { color: tank.color, skinId: tank.skinId });
++    },
++    (b) => emit('bounce', b.x, b.y, { color: b.color })
++  );
++
++  const alive = world.tanks.filter((t) => t.alive);
++  if (world.phase === 'PLAYING' && alive.length <= 1) {
++    world.phase = 'ROUND_END';
++    world.phaseTimer = 2.4;
++    world.roundWinnerName = alive[0]?.name ?? null;
++  } else if (world.phase === 'ROUND_END') {
++    world.phaseTimer -= dt;
++    if (world.phaseTimer <= 0) {
++      // Chỉ cộng điểm cho xe còn sống sau khi đạn lơ lửng đã xử lý xong
++      const winner = alive[0];
++      if (winner) winner.score += 1;
++      world.roundWinnerId = winner?.id ?? null;
++      world.roundWinnerName = winner?.name ?? null;
++      if (winner && winner.score >= world.config.targetScore) {
++        world.phase = 'MATCH_END';
++        world.matchWinnerId = winner.id;
++        world.matchWinnerName = winner.name;
++      } else {
++        world.maze = generateMaze();
++        spawnTanks(world.maze, world.tanks);
++        world.bullets = [];
++        world.roundNumber += 1;
++        world.phase = 'PLAYING';
++      }
++    } else {
++      world.roundWinnerName = alive[0]?.name ?? null;
++    }
++  }
++  return events;
++}
+diff --git a/src/game/render.ts b/src/game/render.ts
+new file mode 100644
+index 0000000..9ceb593
+--- /dev/null
++++ b/src/game/render.ts
+@@ -0,0 +1,127 @@
++/**
++ * draw(): chỉ đọc trạng thái, không thay đổi logic. Chỉ vẽ tường, xe + nòng, đạn.
++ * Không particle, không vệt cháy, không rung màn hình, không đổ bóng.
++ */
++import type { BulletState, MazeData, TankState } from '../shared/gameTypes.ts';
++import { TANK_PALETTES } from '../shared/gameTypes.ts';
++import { drawTankVehicle, drawThemedBullet } from '../components/tankSkinRenderer.ts';
++import { TANK_RADIUS } from './engine.ts';
++
++const COLORS = { backdrop: '#EAE5DA', floor: '#F7F4ED', grid: '#E8E3D7', wall: '#242830' };
++
++/** Sàn + tường được vẽ sẵn một lần cho mỗi mê cung. */
++const arenaCache = new WeakMap<MazeData, HTMLCanvasElement>();
++
++function arenaLayer(maze: MazeData): HTMLCanvasElement {
++  let layer = arenaCache.get(maze);
++  if (layer) return layer;
++  layer = document.createElement('canvas');
++  const k = 2;
++  const pad = 4;
++  layer.width = (maze.width + pad * 2) * k;
++  layer.height = (maze.height + pad * 2) * k;
++  const ctx = layer.getContext('2d')!;
++  ctx.scale(k, k);
++  ctx.translate(pad, pad);
++  ctx.fillStyle = COLORS.floor;
++  ctx.fillRect(0, 0, maze.width, maze.height);
++  ctx.strokeStyle = COLORS.grid;
++  ctx.lineWidth = 1;
++  ctx.beginPath();
++  const step = maze.cellSize / 2;
++  for (let x = step; x < maze.width; x += step) {
++    ctx.moveTo(x, 0);
++    ctx.lineTo(x, maze.height);
++  }
++  for (let y = step; y < maze.height; y += step) {
++    ctx.moveTo(0, y);
++    ctx.lineTo(maze.width, y);
++  }
++  ctx.stroke();
++  ctx.fillStyle = COLORS.wall;
++  for (const w of maze.walls) ctx.fillRect(w.x, w.y, w.w, w.h);
++  arenaCache.set(maze, layer);
++  return layer;
++}
++
++export function resizeCanvas(canvas: HTMLCanvasElement): void {
++  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
++  const w = Math.max(1, Math.floor(canvas.clientWidth * dpr));
++  const h = Math.max(1, Math.floor(canvas.clientHeight * dpr));
++  if (canvas.width !== w || canvas.height !== h) {
++    canvas.width = w;
++    canvas.height = h;
++  }
++}
++
++/** Xoá màn hình, đặt camera vừa khít mê cung và vẽ sân. Gọi ctx.restore() sau khi vẽ xong. */
++export function beginArena(
++  ctx: CanvasRenderingContext2D,
++  maze: MazeData,
++  pad: { top: number; side: number; bottom: number; shiftX?: number }
++): void {
++  const canvas = ctx.canvas;
++  const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
++  const viewW = canvas.width / dpr;
++  const viewH = canvas.height / dpr;
++  ctx.save();
++  ctx.scale(dpr, dpr);
++  ctx.fillStyle = COLORS.backdrop;
++  ctx.fillRect(0, 0, viewW, viewH);
++  const availW = Math.max(200, viewW - pad.side * 2);
++  const availH = Math.max(120, viewH - pad.top - pad.bottom);
++  const scale = Math.min(availW / maze.width, availH / maze.height);
++  ctx.translate(
++    pad.side + (availW - maze.width * scale) / 2 + viewW * (pad.shiftX ?? 0),
++    pad.top + (availH - maze.height * scale) / 2
++  );
++  ctx.scale(scale, scale);
++  const layer = arenaLayer(maze);
++  ctx.drawImage(layer, -4, -4, maze.width + 8, maze.height + 8);
++}
++
++export function drawTank(
++  ctx: CanvasRenderingContext2D,
++  tank: TankState,
++  timeSec: number,
++  options: { self?: boolean; label?: boolean } = {}
++): void {
++  const pal = TANK_PALETTES[tank.color];
++  ctx.save();
++  ctx.translate(tank.x, tank.y);
++  if (options.self) {
++    const alpha = ctx.globalAlpha;
++    ctx.strokeStyle = pal.body;
++    ctx.globalAlpha = alpha * 0.25;
++    ctx.lineWidth = 2;
++    ctx.beginPath();
++    ctx.arc(0, 0, TANK_RADIUS + 7, 0, Math.PI * 2);
++    ctx.stroke();
++    ctx.globalAlpha = alpha;
++  }
++  ctx.rotate(tank.angle);
++  drawTankVehicle(ctx, tank.skinId ?? 'classic', pal, tank.recoil, null, timeSec);
++  ctx.restore();
++
++  if (options.label) {
++    ctx.save();
++    ctx.font = '600 11px "Plus Jakarta Sans", sans-serif';
++    ctx.textAlign = 'center';
++    const y = tank.y - 21;
++    const w = ctx.measureText(tank.name).width;
++    ctx.fillStyle = 'rgba(247, 244, 237, 0.82)';
++    ctx.fillRect(tank.x - w / 2 - 5, y - 10, w + 10, 14);
++    ctx.fillStyle = '#1C2026';
++    ctx.fillText(tank.name, tank.x, y);
++    ctx.restore();
++  }
++}
++
++export function drawBullet(
++  ctx: CanvasRenderingContext2D,
++  bullet: BulletState,
++  owner: TankState | undefined,
++  timeSec: number
++): void {
++  drawThemedBullet(ctx, bullet, owner?.skinId ?? 'classic', timeSec);
++}
