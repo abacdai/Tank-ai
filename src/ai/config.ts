@@ -4,7 +4,7 @@
  * Mặc định sau Phase 2:
  *  - PATCH_V2 = true  (tắt → quay lại hành vi legacy của Trainer)
  *  - HYBRID_ASSIST = false (Phase 2; bật + HYBRID_MODE = override|observe|both)
- *  - NET_V2 = false (Phase 3)
+ *  - NET_V2 = false (Phase 3; bật → mạng lớn hơn [input, 48, 24, 4])
  *  - EPISODES = 5 khi PATCH_V2 bật, 3 khi tắt (hoặc override qua constructor/CLI)
  */
 
@@ -12,6 +12,8 @@ export const DEFAULT_PATCH_V2 = true;
 export const DEFAULT_HYBRID_ASSIST = false;
 export const DEFAULT_HYBRID_MODE = 'override';
 export const DEFAULT_NET_V2 = false;
+/** Phase 3 NET_V2: các lớp ẩn mặc định của mạng lớn hơn (input 33/40 → 48 → 24 → 4 output). */
+export const DEFAULT_NET_V2_HIDDEN = [48, 24];
 
 export const DEFAULT_EPISODES = 5;
 export const LEGACY_EPISODES = 3;

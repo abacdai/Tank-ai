@@ -139,6 +139,7 @@ export declare class Trainer {
     hybridAssist?: boolean;
     hybridMode?: string;
     netV2?: boolean;
+    netV2Hidden?: number[] | null;
   });
   popSize: number;
   fps: number;
@@ -152,6 +153,7 @@ export declare class Trainer {
   hybridAssist: boolean;
   hybridMode: string;
   netV2: boolean;
+  netV2Hidden: number[] | null;
   hybrid: HybridResolution;
   netSizes: number[];
   inputs: Float32Array;

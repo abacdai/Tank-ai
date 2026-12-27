@@ -139,8 +139,9 @@ function parseArgs(argv: string[]): HeadlessConfig {
       console.log(
         'Usage: tsx scripts/train-headless.ts [--gens 150] [--seed 1337] [--label name] [--out reports/checkpoints]\n' +
           '  [--pop-size 128] [--eval-every 10] [--eval-matches 200] [--eval-seed 20261227]\n' +
-          '  [--checkpoint-every 10] [--patch-v2 on|off] [--hybrid-assist on|off] [--hybrid-mode override|observe]\n' +
-          '  [--net-v2 on|off] [--episodes N] [--quiet]'
+          '  [--checkpoint-every 10] [--patch-v2 on|off] [--hybrid-assist on|off] [--hybrid-mode override|observe|both|off]\n' +
+          '  [--net-v2 on|off] (NET_V2: mạng [input,48,24,4], input 33/40 theo chế độ hybrid)\n' +
+          '  [--episodes N] [--quiet]'
       );
       process.exit(0);
     } else {

@@ -9,6 +9,7 @@
 import { REVERSE_MULT, TANK_SPEED, hasLineOfSight, normalizeAngle, raycast, waypoint } from '../game/engine.ts';
 import {
   DEFAULT_HYBRID_MODE,
+  DEFAULT_NET_V2_HIDDEN,
   HYBRID_DODGE_DANGER_MIN,
   HYBRID_FIRE_SAFETY_MIN,
   HYBRID_LEAD_CONFIDENCE_MIN,
@@ -232,10 +233,39 @@ export function resolveHybrid(hybridAssist = false, hybridMode = DEFAULT_HYBRID_
   };
 }
 
-/** Kích thước mạng mặc định cho cấu hình Trainer hiện tại (Phase 3 sẽ mở rộng theo netV2). */
+/** Chuẩn hoá danh sách lớp ẩn của NET_V2: 1..6 lớp, mỗi lớp số nguyên 1..512. */
+function normalizeNetV2Hidden(hidden) {
+  const raw = hidden === undefined || hidden === null ? DEFAULT_NET_V2_HIDDEN : hidden;
+  if (!Array.isArray(raw) || raw.length < 1 || raw.length > MAX_LAYERS - 2) {
+    throw new Error(
+      `netV2Hidden không hợp lệ: cần mảng 1..${MAX_LAYERS - 2} lớp ẩn (ví dụ [48, 24]), nhận ${JSON.stringify(hidden)}`
+    );
+  }
+  const out = new Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    const n = raw[i];
+    if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > MAX_LAYER_SIZE) {
+      throw new Error(
+        `netV2Hidden không hợp lệ: lớp ẩn ${i} = ${String(n)} (cần số nguyên 1..${MAX_LAYER_SIZE})`
+      );
+    }
+    out[i] = n;
+  }
+  return out;
+}
+
+/**
+ * Kích thước mạng cho cấu hình Trainer hiện tại.
+ *  - Mặc định: [input, 24, 4] với input = 40 khi observe/both, 33 khi còn lại.
+ *  - Phase 3 NET_V2 bật: [input, ...netV2Hidden, 4] (mặc định [input, 48, 24, 4]).
+ */
 export function resolveNetSizes(options = {}) {
   const hybrid = resolveHybrid(Boolean(options.hybridAssist), options.hybridMode);
   const inputs = hybrid.observe ? HYBRID_INPUTS : BASE_INPUTS;
+  if (options.netV2) {
+    const hidden = normalizeNetV2Hidden(options.netV2Hidden);
+    return [inputs, ...hidden, 4];
+  }
   return [inputs, 24, 4];
 }
 
@@ -303,7 +333,8 @@ export function adaptBrainToSizes(brain, targetSizes, label = '') {
     throw new Error(
       `Bộ não${label ? ` (${label})` : ''} có kiến trúc [${src.join('-')}] không tương thích với ` +
         `yêu cầu [${target.join('-')}]; chỉ hỗ trợ chuyển input ${BASE_INPUTS}↔${HYBRID_INPUTS} khi giữ ` +
-        'nguyên lớp ẩn/output. Hãy train lại từ đầu hoặc nạp brain đúng kiến trúc.'
+        'nguyên lớp ẩn/output (brain 33↔40 kiểu cũ). Brain khác lớp ẩn (ví dụ NET_V2 [40-48-24-4] ' +
+        'so với [40-24-4]) không chuyển tự động được: hãy train lại từ đầu hoặc nạp brain đúng kiến trúc.'
     );
   }
   return resizeBrainInputs(brain, target[0], { label });

@@ -1108,6 +1108,7 @@ export class Trainer {
     hybridAssist = DEFAULT_HYBRID_ASSIST,
     hybridMode = DEFAULT_HYBRID_MODE,
     netV2 = DEFAULT_NET_V2,
+    netV2Hidden = undefined,
   } = {}) {
     this.popSize = popSize;
     this.instinct = instinct;
@@ -1122,8 +1123,14 @@ export class Trainer {
     this.hybridAssist = Boolean(hybridAssist);
     this.hybridMode = String(hybridMode || DEFAULT_HYBRID_MODE).toLowerCase();
     this.netV2 = Boolean(netV2);
+    this.netV2Hidden = netV2Hidden === undefined || netV2Hidden === null ? null : [...netV2Hidden];
     this.hybrid = resolveHybrid(this.hybridAssist, this.hybridMode);
-    this.netSizes = resolveNetSizes({ hybridAssist: this.hybridAssist, hybridMode: this.hybridMode, netV2: this.netV2 });
+    this.netSizes = resolveNetSizes({
+      hybridAssist: this.hybridAssist,
+      hybridMode: this.hybridMode,
+      netV2: this.netV2,
+      netV2Hidden: this.netV2Hidden ?? undefined,
+    });
     this.inputs = new Float32Array(this.netSizes[0]);
     this.skills = createHybridSkills();
     this.hardInstinct = null;

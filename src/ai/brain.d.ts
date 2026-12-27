@@ -84,7 +84,9 @@ export declare class NeuralNet {
 
 export declare function normalizeHybridMode(mode?: string | null): HybridMode;
 export declare function resolveHybrid(hybridAssist?: boolean, hybridMode?: string): HybridResolution;
-export declare function resolveNetSizes(options?: HybridSkillOptions & { netV2?: boolean }): number[];
+export declare function resolveNetSizes(
+  options?: HybridSkillOptions & { netV2?: boolean; netV2Hidden?: number[] }
+): number[];
 export declare function resizeBrainInputs(
   brain: NeuralNet,
   newInputSize: number,

@@ -784,6 +784,140 @@ function testTrainerWiring(): void {
   console.log('[ok] Trainer chọn sizes/inputs theo cờ + inject chuyển 33↔40, từ chối kiến trúc lạ');
 }
 
+/* ───────────── 9. Phase 3 NET_V2 ───────────── */
+
+function testNetV2(): void {
+  // resolveNetSizes theo netV2 + lớp ẩn tuỳ chọn
+  assert(resolveNetSizes({ netV2: true }).join('-') === '33-48-24-4', 'netV2 mặc định 33-48-24-4');
+  assert(resolveNetSizes({ netV2: true, hybridAssist: true, hybridMode: 'both' }).join('-') === '40-48-24-4', 'netV2 both 40-48-24-4');
+  assert(resolveNetSizes({ netV2: true, hybridAssist: true, hybridMode: 'observe' }).join('-') === '40-48-24-4', 'netV2 observe 40-48-24-4');
+  assert(resolveNetSizes({ netV2: true, hybridAssist: true, hybridMode: 'override' }).join('-') === '33-48-24-4', 'netV2 override 33-48-24-4');
+  assert(resolveNetSizes({ netV2: true, hybridAssist: false, hybridMode: 'both' }).join('-') === '33-48-24-4', 'netV2 tắt hybrid → 33-48-24-4');
+  assert(resolveNetSizes({ netV2: false, hybridAssist: true, hybridMode: 'both' }).join('-') === '40-24-4', 'netV2 tắt giữ 40-24-4');
+  assert(resolveNetSizes({ netV2: true, netV2Hidden: [64, 32] }).join('-') === '33-64-32-4', 'netV2Hidden tuỳ chọn');
+  assert(resolveNetSizes({ netV2: true, netV2Hidden: [16] }).join('-') === '33-16-4', 'netV2 1 lớp ẩn');
+  // netV2Hidden bị bỏ qua khi netV2 tắt
+  assert(resolveNetSizes({ netV2: false, netV2Hidden: [999] }).join('-') === '33-24-4', 'netV2 tắt bỏ qua netV2Hidden');
+  expectThrow(() => resolveNetSizes({ netV2: true, netV2Hidden: [] }), /netV2Hidden/i, 'netV2Hidden rỗng');
+  expectThrow(() => resolveNetSizes({ netV2: true, netV2Hidden: [24, 0] }), /netV2Hidden/i, 'netV2Hidden có 0');
+  expectThrow(() => resolveNetSizes({ netV2: true, netV2Hidden: [24, 1.5] }), /netV2Hidden/i, 'netV2Hidden không nguyên');
+  expectThrow(() => resolveNetSizes({ netV2: true, netV2Hidden: [8, 8, 8, 8, 8, 8, 8] }), /netV2Hidden/i, 'netV2Hidden quá nhiều lớp');
+
+  // Mạng [40,48,24,4]: forward/clone/crossover/mutation/JSON
+  const big = instinctBrain([40, 48, 24, 4]);
+  const bigW = weightCount([40, 48, 24, 4]);
+  assert(big.sizes.join('-') === '40-48-24-4' && big.weights.length === bigW, 'instinct [40,48,24,4]');
+  const input40 = Float32Array.from(new Array(40).fill(0).map((_, i) => Math.sin(i * 0.37)));
+  const outBig = big.forward(input40);
+  assert(outBig.length === 4 && Array.from(outBig).every((v) => Number.isFinite(v)), 'forward [40,48,24,4] hữu hạn');
+  const bigClone = big.clone();
+  assert(bigClone.sizes.join('-') === '40-48-24-4' && bigClone.weights.every((v, i) => v === big.weights[i]), 'clone [40,48,24,4]');
+  const outClone = bigClone.forward(input40);
+  assert(outClone.every((v, i) => v === outBig[i]), 'clone forward khớp');
+  const mutated = big.cloneMutated(0.5, 0.5);
+  assert(mutated.sizes.join('-') === '40-48-24-4' && mutated.weights.some((v, i) => v !== big.weights[i]), 'mutation [40,48,24,4] đổi trọng số');
+  const otherBig = instinctBrain([40, 48, 24, 4]).cloneMutated(1, 1);
+  const childBig = big.crossover(otherBig);
+  assert(childBig.sizes.join('-') === '40-48-24-4' && childBig.weights.length === bigW, 'crossover cùng sizes [40,48,24,4]');
+  assert(
+    childBig.weights.every((v, i) => v === big.weights[i] || v === otherBig.weights[i]),
+    'crossover [40,48,24,4] lấy trọng số từ bố mẹ'
+  );
+  expectThrow(
+    () => big.crossover(new NeuralNet(null, [40, 24, 4])),
+    /kiến trúc|sizes|khác/i,
+    'crossover NET_V2 với mạng Phase 2 phải báo lỗi'
+  );
+  const bigJson = big.toJSON();
+  assert(bigJson.sizes.join('-') === '40-48-24-4' && bigJson.weights.length === bigW, 'toJSON lưu sizes [40,48,24,4]');
+  const bigBack = NeuralNet.fromJSON(JSON.stringify(bigJson));
+  assert(bigBack.sizes.join('-') === '40-48-24-4', 'fromJSON khôi phục sizes [40,48,24,4]');
+  assert(bigBack.weights.every((v, i) => near(v, big.weights[i], 1e-6)), 'fromJSON khôi phục trọng số [40,48,24,4]');
+  const outBack = bigBack.forward(input40);
+  assert(outBack.every((v, i) => near(v, outBig[i], 1e-6)), 'fromJSON forward khớp');
+
+  // Chuyển đổi: từ chối rõ brain Phase 2 ↔ NET_V2; vẫn cho 33↔40 khi giữ lớp ẩn NET_V2
+  const phase2Brain = instinctBrain([40, 24, 4]);
+  const rejected = captureWarns(() => {
+    let msg = '';
+    try {
+      adaptBrainToSizes(phase2Brain, [40, 48, 24, 4], 'phase2');
+    } catch (err) {
+      msg = err instanceof Error ? err.message : String(err);
+    }
+    return msg;
+  });
+  assert(/không tương thích/i.test(rejected.result), 'adapt brain Phase 2 vào NET_V2 báo lỗi không tương thích');
+  assert(/NET_V2/.test(rejected.result) && /train lại/.test(rejected.result), 'thông báo lỗi nêu rõ NET_V2 + hướng train lại');
+  assert(/40-24-4/.test(rejected.result) && /40-48-24-4/.test(rejected.result), 'thông báo lỗi nêu cả hai kiến trúc');
+  expectThrow(() => adaptBrainToSizes(big, [40, 24, 4], 'netv2'), /không tương thích/i, 'không tự thu nhỏ NET_V2 về Phase 2');
+  const netV2_33 = instinctBrain([33, 48, 24, 4]);
+  const grown = captureWarns(() => adaptBrainToSizes(netV2_33, [40, 48, 24, 4], 'netv2'));
+  assert(grown.result.sizes.join('-') === '40-48-24-4', 'adapt 33→40 giữ lớp ẩn 48-24');
+  assert(grown.warnings.some((w) => /input 33→40/.test(w)), 'adapt 33→40 (NET_V2) cảnh báo');
+  assert(grown.result.weights.length === bigW, 'kích thước trọng số [40,48,24,4]');
+
+  // Trainer NET_V2: sizes/inputs/agents/hard instinct
+  const tNet = new Trainer({
+    popSize: 8,
+    resume: true,
+    initialBrain: big,
+    initialLevel: 2,
+    onSave: () => {},
+    hybridAssist: true,
+    hybridMode: 'both',
+    netV2: true,
+  });
+  assert(tNet.netV2 && tNet.netSizes.join('-') === '40-48-24-4' && tNet.inputs.length === 40, 'Trainer netV2 sizes 40-48-24-4');
+  assert(tNet.champion?.sizes.join('-') === '40-48-24-4', 'Trainer netV2 champion 40-48-24-4');
+  assert(tNet.agents.every((a) => a.brain.sizes.join('-') === '40-48-24-4'), 'Trainer netV2 agents 40-48-24-4');
+  assert(tNet.getHardInstinctBrain().sizes.join('-') === '40-48-24-4', 'Trainer netV2 hard instinct 40-48-24-4');
+  assert(tNet.generation === 1 && tNet.level === 2, 'Trainer netV2 resume đúng generation/level');
+
+  // Trainer NET_V2 với lớp ẩn tuỳ chọn
+  const tCustom = new Trainer({
+    popSize: 8,
+    resume: true,
+    initialBrain: instinctBrain([33, 64, 32, 4]),
+    initialLevel: 2,
+    onSave: () => {},
+    netV2: true,
+    netV2Hidden: [64, 32],
+  });
+  assert(tCustom.netSizes.join('-') === '33-64-32-4' && tCustom.champion?.sizes.join('-') === '33-64-32-4', 'Trainer netV2Hidden tuỳ chọn');
+
+  // resume brain Phase 2 (40-24-4) trong cấu hình NET_V2 → cảnh báo rõ + train lại từ đầu
+  const resumedOld = captureWarns(
+    () =>
+      new Trainer({
+        popSize: 8,
+        resume: true,
+        initialBrain: instinctBrain([40, 24, 4]),
+        initialLevel: 2,
+        onSave: () => {},
+        hybridAssist: true,
+        hybridMode: 'both',
+        netV2: true,
+      })
+  );
+  assert(resumedOld.result.netSizes.join('-') === '40-48-24-4', 'resume cũ vẫn dùng sizes NET_V2');
+  assert(
+    resumedOld.warnings.some((w) => /Bỏ qua bộ não đã lưu/.test(w) && /không tương thích/i.test(w) && /NET_V2/.test(w)),
+    'resume brain cũ với NET_V2 cảnh báo rõ ràng'
+  );
+  assert(resumedOld.result.generation === 1 && resumedOld.result.level === 0, 'resume brain cũ với NET_V2 → train lại từ gen 1 level 0');
+  assert(resumedOld.result.champion?.sizes.join('-') === '40-48-24-4', 'champion fallback đúng NET_V2');
+
+  // inject brain Phase 2 vào Trainer NET_V2 → ném lỗi rõ, giữ nguyên champion
+  const champNet = tNet.champion;
+  expectThrow(() => tNet.inject(phase2Brain), /không tương thích/i, 'inject brain Phase 2 vào Trainer NET_V2');
+  assert(tNet.champion === champNet, 'inject lỗi không đổi champion NET_V2');
+  // inject brain 33-48-24-4 vào Trainer 40-48-24-4 → nới input
+  const injectedNet = captureWarns(() => tNet.inject(netV2_33));
+  assert(injectedNet.result.sizes.join('-') === '40-48-24-4', 'inject 33-48-24-4 → 40-48-24-4');
+  console.log('[ok] NET_V2: sizes [input,48,24,4] tuỳ chọn, mạng sâu forward/clone/crossover/mutation/JSON, từ chối brain Phase 2 rõ ràng, Trainer netV2');
+}
+
 /* ───────────── main ───────────── */
 
 function main(): void {
@@ -795,6 +929,7 @@ function main(): void {
   testDecideOverride();
   testCreatePilot();
   testTrainerWiring();
+  testNetV2();
   console.log('HYBRID TESTS OK');
 }
 
