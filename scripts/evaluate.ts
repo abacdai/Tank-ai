@@ -9,10 +9,15 @@
  * Mọi contestant đấu vòng tròn (round-robin) với nhau và với 4 đối thủ cố định:
  *   instinct (instinctBrain), turret (đứng ngắm+bắn), chaser (đuổi rồi bắn), random.
  * Mỗi cặp đấu `--matches` trận (mặc định 200) trên cùng bộ scenario seed cố định.
+ *
+ * Phase 2: cờ `--hybrid-assist on|off` + `--hybrid-mode override|observe|both|off` chỉ áp dụng cho
+ * các brain nạp bằng `--brain` (không áp dụng cho legacy/fixed opponent).
  */
 import fs from 'node:fs';
 import path from 'node:path';
 import process from 'node:process';
+import { DEFAULT_HYBRID_ASSIST, DEFAULT_HYBRID_MODE } from '../src/ai/config.ts';
+import { LEGACY_STORAGE_KEY, STORAGE_KEY, normalizeHybridMode } from '../src/ai/brain.js';
 import {
   EVAL_MATCHES_DEFAULT,
   EVAL_SEED_DEFAULT,
@@ -35,8 +40,17 @@ interface CliOptions {
   noLegacy: boolean;
   matches: number;
   seed: number;
+  hybridAssist: boolean;
+  hybridMode: string;
   outDir: string;
   outFile: string | null;
+}
+
+function parseBool(raw: string, flag: string): boolean {
+  const v = raw.trim().toLowerCase();
+  if (['on', 'true', '1', 'yes'].includes(v)) return true;
+  if (['off', 'false', '0', 'no'].includes(v)) return false;
+  throw new Error(`${flag} cần on/off (nhận: ${raw})`);
 }
 
 function parseArgs(argv: string[]): CliOptions {
@@ -47,6 +61,8 @@ function parseArgs(argv: string[]): CliOptions {
     noLegacy: false,
     matches: EVAL_MATCHES_DEFAULT,
     seed: EVAL_SEED_DEFAULT,
+    hybridAssist: DEFAULT_HYBRID_ASSIST,
+    hybridMode: DEFAULT_HYBRID_MODE,
     outDir: 'reports',
     outFile: null,
   };
@@ -63,12 +79,16 @@ function parseArgs(argv: string[]): CliOptions {
     else if (arg === '--no-legacy') opts.noLegacy = true;
     else if (arg === '--matches' || arg === '-n') opts.matches = Number(next());
     else if (arg === '--seed') opts.seed = Number(next());
+    else if (arg === '--hybrid-assist') opts.hybridAssist = parseBool(next(), arg);
+    else if (arg === '--hybrid-mode') opts.hybridMode = normalizeHybridMode(next());
     else if (arg === '--out-dir') opts.outDir = next();
     else if (arg === '--out') opts.outFile = next();
     else if (arg === '--help' || arg === '-h') {
       console.log(
         'Usage: tsx scripts/evaluate.ts [--brain file.json]... [--legacy file.json]... ' +
-          '[--legacy-dir dir] [--no-legacy] [--matches 200] [--seed 20261227] [--out-dir reports]'
+          '[--legacy-dir dir] [--no-legacy] [--matches 200] [--seed 20261227] ' +
+          '[--hybrid-assist on|off] [--hybrid-mode override|observe|both|off] ' +
+          '[--out-dir reports] [--out file.json]'
       );
       process.exit(0);
     } else {
@@ -121,17 +141,22 @@ function collectLegacyBrains(opts: CliOptions): LoadedBrain[] {
     }
   }
 
-  // Nếu script được nhúng vào môi trường có localStorage (hoặc test mock), nạp champion đã lưu.
+  // Nếu script được nhúng vào môi trường có localStorage (hoặc test mock), nạp champion đã lưu (v3 + legacy v2).
   const g = globalThis as typeof globalThis & { localStorage?: { getItem(key: string): string | null } };
   if (g.localStorage) {
-    try {
-      const raw = g.localStorage.getItem('mr_thank_ai_brain_v2');
-      if (raw) {
-        const loaded = brainFromObject(JSON.parse(raw), 'legacy-localStorage', { kind: 'legacy' });
-        out.push(loaded);
+    for (const [key, tag] of [
+      [STORAGE_KEY, 'legacy-localStorage'],
+      [LEGACY_STORAGE_KEY, 'legacy-localStorage-v2'],
+    ] as const) {
+      try {
+        const raw = g.localStorage.getItem(key);
+        if (raw) {
+          const loaded = brainFromObject(JSON.parse(raw), tag, { kind: 'legacy' });
+          out.push(loaded);
+        }
+      } catch (err) {
+        console.warn(`[evaluate] Bỏ qua legacy localStorage ${key}:`, err instanceof Error ? err.message : String(err));
       }
-    } catch (err) {
-      console.warn('[evaluate] Bỏ qua legacy localStorage:', err instanceof Error ? err.message : String(err));
     }
   }
   return out;
@@ -170,8 +195,14 @@ export function buildParticipantsForCli(opts: CliOptions): Contestant[] {
     usedFingerprints.add(fp);
     const name = uniqueName(entry.name, usedNames);
     usedNames.add(name);
+    const hybridOptions =
+      entry.kind === 'neural' ? { hybridAssist: opts.hybridAssist, hybridMode: opts.hybridMode } : {};
     contestants.push(
-      neuralContestant(name, entry.brain, { fixed: false, kind: entry.kind === 'legacy' ? 'legacy' : 'neural' })
+      neuralContestant(name, entry.brain, {
+        fixed: false,
+        kind: entry.kind === 'legacy' ? 'legacy' : 'neural',
+        ...hybridOptions,
+      })
     );
   }
   for (const fixed of makeFixedOpponents(true)) {
@@ -191,7 +222,8 @@ function main() {
 
   console.log(
     `\n[evaluate] ${report.totalMatches} trận | ${report.participants.length} đối thủ | ` +
-      `${opts.matches} trận/cặp | seed=${opts.seed} | ${EVAL_MATCHES_DEFAULT === 200 ? 'chuẩn >=200' : ''}`
+      `${opts.matches} trận/cặp | seed=${opts.seed} | hybridAssist=${opts.hybridAssist} hybridMode=${opts.hybridMode} | ` +
+      `${EVAL_MATCHES_DEFAULT === 200 ? 'chuẩn >=200' : ''}`
   );
   console.log('\n' + formatReportTable(report, [...FIXED_OPPONENT_NAMES]));
   console.log('\nTỉ lệ thắng theo từng đối thủ cố định:');
@@ -217,6 +249,8 @@ function main() {
       noLegacy: opts.noLegacy,
       matches: opts.matches,
       seed: opts.seed,
+      hybridAssist: opts.hybridAssist,
+      hybridMode: opts.hybridMode,
     },
     fixedOpponents: [...FIXED_OPPONENT_NAMES],
     elapsedSec: Math.round(((Date.now() - startedAt) / 1000) * 100) / 100,

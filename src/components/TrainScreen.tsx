@@ -265,10 +265,10 @@ export function TrainScreen({ profile: initialProfile, onExit }: TrainScreenProp
       const obj = JSON.parse(await file.text()) as Record<string, unknown>;
       const rawBrain = obj.brain ?? obj;
       const net = NeuralNet.fromJSON(rawBrain as Parameters<typeof NeuralNet.fromJSON>[0]);
-      trainerRef.current!.inject(net);
+      const adapted = trainerRef.current!.inject(net);
       const updated = updateProfile(profileRef.current.id, {
         brain: {
-          ...net.toJSON(),
+          ...adapted.toJSON(),
           generation: typeof obj.generation === 'number' ? obj.generation : profileRef.current.generation,
           fitness: typeof obj.bestFitness === 'number' ? obj.bestFitness : profileRef.current.bestFitness,
         },

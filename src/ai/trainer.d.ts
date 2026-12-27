@@ -1,5 +1,5 @@
 import type { BulletState, MazeData, TankColorId, TankState } from '../shared/gameTypes.ts';
-import type { BrainData, NeuralNet } from './brain.js';
+import type { BrainData, HybridResolution, HybridSkillOptions, HybridSkillsSnapshot, NeuralNet } from './brain.js';
 import type { AIAbilityProfile, TraitChampions, TrainHistoryEntry, TrainMode } from './profiles.ts';
 
 export type TrainerStage = 'basics' | 'navigation' | 'combat';
@@ -112,7 +112,10 @@ export declare function personalityFromAggression(): {
   randomNew: number;
 };
 
-export declare function validateTournament(candidates: NeuralNet[]): {
+export declare function validateTournament(
+  candidates: NeuralNet[],
+  options?: HybridSkillOptions & { netSizes?: number[] }
+): {
   winnerIdx: number;
   wins: number[];
   maxPossible: number;
@@ -149,6 +152,11 @@ export declare class Trainer {
   hybridAssist: boolean;
   hybridMode: string;
   netV2: boolean;
+  hybrid: HybridResolution;
+  netSizes: number[];
+  inputs: Float32Array;
+  skills: HybridSkillsSnapshot;
+  hardInstinct: NeuralNet | null;
   hof: NeuralNet[];
   readonly stage: TrainerStage;
   readonly stageEpisodeTicks: number;
@@ -179,6 +187,7 @@ export declare class Trainer {
   update(): boolean;
   leaders(k: number): Agent[];
   leadersFor(subMode: string, k: number): Agent[];
-  inject(brain: NeuralNet): void;
+  getHardInstinctBrain(): NeuralNet;
+  inject(brain: NeuralNet): NeuralNet;
   reset(resume: boolean, instinct?: boolean, opts?: { keepInitial?: boolean }): void;
 }

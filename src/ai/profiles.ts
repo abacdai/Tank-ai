@@ -1,6 +1,6 @@
 import type { AvatarId, TankColorId } from '../shared/gameTypes.ts';
 import type { BrainData } from './brain.js';
-import { NeuralNet, STORAGE_KEY as LEGACY_BRAIN_KEY } from './brain.js';
+import { NeuralNet, STORAGE_KEY, LEGACY_STORAGE_KEY } from './brain.js';
 
 export type TrainMode = 'combat';
 
@@ -241,8 +241,8 @@ export function loadProfiles(): AIProfile[] {
         return parsed.map((p) => normalizeProfile(p)).filter((p): p is AIProfile => p !== null);
       }
     }
-    // Import legacy single brain once if it exists
-    const legacy = localStorage.getItem(LEGACY_BRAIN_KEY);
+    // Import single saved brain once if it exists (v3 ưu tiên, fallback khóa legacy v2)
+    const legacy = localStorage.getItem(STORAGE_KEY) ?? localStorage.getItem(LEGACY_STORAGE_KEY);
     if (legacy) {
       const meta = JSON.parse(legacy) as BrainData;
       const net = NeuralNet.fromJSON(meta);

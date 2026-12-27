@@ -28,12 +28,19 @@ import {
   type Control,
 } from '../../src/game/engine.ts';
 import {
+  BASE_INPUTS,
   DECISION_TICKS,
+  HYBRID_INPUTS,
   NeuralNet,
-  SIZES,
+  adaptBrainToSizes,
+  createHybridSkills,
   decide,
   instinctBrain,
   observe,
+  resolveHybrid,
+  type DecideContext,
+  type HybridResolution,
+  type HybridSkillsSnapshot,
 } from '../../src/ai/brain.js';
 import type { BulletState, MazeData, TankState } from '../../src/shared/gameTypes.ts';
 
@@ -166,18 +173,40 @@ interface DuelController {
   next(ctx: ControllerContext): Control;
 }
 
+export interface NeuralContestantOptions {
+  fixed?: boolean;
+  kind?: Contestant['kind'];
+  hybridAssist?: boolean;
+  hybridMode?: string;
+}
+
 class NeuralController implements DuelController {
-  private readonly inputs = new Float32Array(SIZES[0]);
+  private readonly inputs: Float32Array;
+  private readonly hybrid: HybridResolution;
+  private readonly skills: HybridSkillsSnapshot | null;
+  private readonly ctx: DecideContext | null;
   private ctl: Control = { throttle: 0, turn: 0, fire: false };
   private prevThrottle = 0;
   private wait = 0;
 
-  constructor(private readonly brain: NeuralNet) {}
+  constructor(
+    private readonly brain: NeuralNet,
+    options: { hybridAssist?: boolean; hybridMode?: string } = {}
+  ) {
+    this.hybrid = resolveHybrid(Boolean(options.hybridAssist), options.hybridMode);
+    const inputSize = brain.sizes?.[0] ?? BASE_INPUTS;
+    this.inputs = new Float32Array(inputSize);
+    const needSkills = this.hybrid.override || inputSize >= HYBRID_INPUTS;
+    this.skills = needSkills ? createHybridSkills() : null;
+    this.ctx = this.hybrid.override
+      ? { hybridAssist: true, hybridMode: this.hybrid.mode, skills: this.skills }
+      : null;
+  }
 
   next(ctx: ControllerContext): Control {
     if (this.wait <= 0) {
-      observe(ctx.maze, ctx.tank, ctx.tanks, ctx.bullets, this.inputs);
-      this.ctl = decide(this.brain, this.inputs, this.prevThrottle);
+      observe(ctx.maze, ctx.tank, ctx.tanks, ctx.bullets, this.inputs, this.skills);
+      this.ctl = decide(this.brain, this.inputs, this.prevThrottle, this.ctx);
       this.prevThrottle = this.ctl.throttle;
       this.wait = DECISION_TICKS;
     }
@@ -277,12 +306,23 @@ export interface Contestant {
   create(rngSeed: number): DuelController;
 }
 
-export function neuralContestant(name: string, brain: NeuralNet, options: { fixed?: boolean; kind?: Contestant['kind'] } = {}): Contestant {
+export function neuralContestant(
+  name: string,
+  brain: NeuralNet,
+  options: NeuralContestantOptions = {}
+): Contestant {
+  const hybrid = resolveHybrid(Boolean(options.hybridAssist), options.hybridMode);
+  // Chế độ observe/both cần mạng input rộng 40; brain 33 input được nới thêm 7 trọng số 0 (có cảnh báo).
+  // Brain 40 input vẫn chạy được khi tắt hybrid (chỉ nạp đặc trưng) hoặc ở chế độ override.
+  const net = hybrid.observe
+    ? adaptBrainToSizes(brain, [HYBRID_INPUTS, ...brain.sizes.slice(1)], name)
+    : brain;
+  const controllerOptions = { hybridAssist: hybrid.active, hybridMode: hybrid.mode };
   return {
     name,
     kind: options.kind ?? 'neural',
     fixed: Boolean(options.fixed),
-    create: () => new NeuralController(brain),
+    create: () => new NeuralController(net, controllerOptions),
   };
 }
 

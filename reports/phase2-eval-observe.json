@@ -1,0 +1,768 @@
+{
+  "format": "tank-ai-eval-v1",
+  "timestamp": "2026-12-27T10:58:45.791Z",
+  "seed": 20261227,
+  "matchesPerPairing": 200,
+  "scenarioTicks": 900,
+  "totalMatches": 4200,
+  "participants": [
+    {
+      "matches": 1200,
+      "wins": 343,
+      "draws": 531,
+      "losses": 326,
+      "winRate": 0.28583333333333333,
+      "scoreRate": 0.5070833333333333,
+      "kills": 125,
+      "killsPerMatch": 0.10416666666666667,
+      "deaths": 326,
+      "selfHits": 50,
+      "shotsFired": 369,
+      "hitsLanded": 125,
+      "hitRate": 0.33875338753387535,
+      "shotsPerMatch": 0.3075,
+      "hitsPerMatch": 0.10416666666666667,
+      "passiveTicks": 88952,
+      "passivePerMatch": 74.12666666666667,
+      "passiveRatio": 0.11372870910908761,
+      "orbitTicks": 4077,
+      "orbitPerMatch": 3.3975,
+      "orbitRatio": 0.005212608452173646,
+      "avgLifetimeTicks": 651.785,
+      "avgLifetimeSec": 10.863083333333332,
+      "zeroKillWins": 223,
+      "zeroKillWinRate": 0.18583333333333332,
+      "name": "phase2-observe-s1-g150",
+      "kind": "neural",
+      "fixed": false,
+      "elo": 1812,
+      "vs": {
+        "phase2-observe-s2-g150": {
+          "matches": 200,
+          "wins": 43,
+          "draws": 126,
+          "losses": 31,
+          "winRate": 0.215
+        },
+        "phase2-observe-s4-g150": {
+          "matches": 200,
+          "wins": 35,
+          "draws": 127,
+          "losses": 38,
+          "winRate": 0.175
+        },
+        "instinct": {
+          "matches": 200,
+          "wins": 25,
+          "draws": 75,
+          "losses": 100,
+          "winRate": 0.125
+        },
+        "turret": {
+          "matches": 200,
+          "wins": 3,
+          "draws": 177,
+          "losses": 20,
+          "winRate": 0.015
+        },
+        "chaser": {
+          "matches": 200,
+          "wins": 38,
+          "draws": 25,
+          "losses": 137,
+          "winRate": 0.19
+        },
+        "random": {
+          "matches": 200,
+          "wins": 199,
+          "draws": 1,
+          "losses": 0,
+          "winRate": 0.995
+        }
+      }
+    },
+    {
+      "matches": 1200,
+      "wins": 346,
+      "draws": 494,
+      "losses": 360,
+      "winRate": 0.28833333333333333,
+      "scoreRate": 0.49416666666666664,
+      "kills": 103,
+      "killsPerMatch": 0.08583333333333333,
+      "deaths": 360,
+      "selfHits": 31,
+      "shotsFired": 489,
+      "hitsLanded": 103,
+      "hitRate": 0.21063394683026584,
+      "shotsPerMatch": 0.4075,
+      "hitsPerMatch": 0.08583333333333333,
+      "passiveTicks": 39761,
+      "passivePerMatch": 33.134166666666665,
+      "passiveRatio": 0.05144557658094776,
+      "orbitTicks": 17679,
+      "orbitPerMatch": 14.7325,
+      "orbitRatio": 0.022874332848131975,
+      "avgLifetimeTicks": 644.0625,
+      "avgLifetimeSec": 10.734375,
+      "zeroKillWins": 250,
+      "zeroKillWinRate": 0.20833333333333334,
+      "name": "phase2-observe-s2-g150",
+      "kind": "neural",
+      "fixed": false,
+      "elo": 1548,
+      "vs": {
+        "phase2-observe-s1-g150": {
+          "matches": 200,
+          "wins": 31,
+          "draws": 126,
+          "losses": 43,
+          "winRate": 0.155
+        },
+        "phase2-observe-s4-g150": {
+          "matches": 200,
+          "wins": 39,
+          "draws": 133,
+          "losses": 28,
+          "winRate": 0.195
+        },
+        "instinct": {
+          "matches": 200,
+          "wins": 44,
+          "draws": 45,
+          "losses": 111,
+          "winRate": 0.22
+        },
+        "turret": {
+          "matches": 200,
+          "wins": 1,
+          "draws": 173,
+          "losses": 26,
+          "winRate": 0.005
+        },
+        "chaser": {
+          "matches": 200,
+          "wins": 35,
+          "draws": 16,
+          "losses": 149,
+          "winRate": 0.175
+        },
+        "random": {
+          "matches": 200,
+          "wins": 196,
+          "draws": 1,
+          "losses": 3,
+          "winRate": 0.98
+        }
+      }
+    },
+    {
+      "matches": 1200,
+      "wins": 316,
+      "draws": 542,
+      "losses": 342,
+      "winRate": 0.2633333333333333,
+      "scoreRate": 0.4891666666666667,
+      "kills": 89,
+      "killsPerMatch": 0.07416666666666667,
+      "deaths": 342,
+      "selfHits": 39,
+      "shotsFired": 424,
+      "hitsLanded": 89,
+      "hitRate": 0.2099056603773585,
+      "shotsPerMatch": 0.35333333333333333,
+      "hitsPerMatch": 0.07416666666666667,
+      "passiveTicks": 84415,
+      "passivePerMatch": 70.34583333333333,
+      "passiveRatio": 0.10768730306548113,
+      "orbitTicks": 14774,
+      "orbitPerMatch": 12.311666666666667,
+      "orbitRatio": 0.01884703210909694,
+      "avgLifetimeTicks": 653.2416666666667,
+      "avgLifetimeSec": 10.887361111111112,
+      "zeroKillWins": 235,
+      "zeroKillWinRate": 0.19583333333333333,
+      "name": "phase2-observe-s4-g150",
+      "kind": "neural",
+      "fixed": false,
+      "elo": 1578,
+      "vs": {
+        "phase2-observe-s1-g150": {
+          "matches": 200,
+          "wins": 38,
+          "draws": 127,
+          "losses": 35,
+          "winRate": 0.19
+        },
+        "phase2-observe-s2-g150": {
+          "matches": 200,
+          "wins": 28,
+          "draws": 133,
+          "losses": 39,
+          "winRate": 0.14
+        },
+        "instinct": {
+          "matches": 200,
+          "wins": 28,
+          "draws": 76,
+          "losses": 96,
+          "winRate": 0.14
+        },
+        "turret": {
+          "matches": 200,
+          "wins": 1,
+          "draws": 175,
+          "losses": 24,
+          "winRate": 0.005
+        },
+        "chaser": {
+          "matches": 200,
+          "wins": 23,
+          "draws": 30,
+          "losses": 147,
+          "winRate": 0.115
+        },
+        "random": {
+          "matches": 200,
+          "wins": 198,
+          "draws": 1,
+          "losses": 1,
+          "winRate": 0.99
+        }
+      }
+    },
+    {
+      "matches": 1200,
+      "wins": 602,
+      "draws": 354,
+      "losses": 244,
+      "winRate": 0.5016666666666667,
+      "scoreRate": 0.6491666666666667,
+      "kills": 379,
+      "killsPerMatch": 0.31583333333333335,
+      "deaths": 244,
+      "selfHits": 58,
+      "shotsFired": 1023,
+      "hitsLanded": 379,
+      "hitRate": 0.3704789833822092,
+      "shotsPerMatch": 0.8525,
+      "hitsPerMatch": 0.31583333333333335,
+      "passiveTicks": 734,
+      "passivePerMatch": 0.6116666666666667,
+      "passiveRatio": 0.0010287575580042664,
+      "orbitTicks": 19606,
+      "orbitPerMatch": 16.338333333333335,
+      "orbitRatio": 0.027479319730560826,
+      "avgLifetimeTicks": 594.5683333333334,
+      "avgLifetimeSec": 9.909472222222224,
+      "zeroKillWins": 247,
+      "zeroKillWinRate": 0.20583333333333334,
+      "name": "instinct",
+      "kind": "neural",
+      "fixed": true,
+      "elo": 1587,
+      "vs": {
+        "phase2-observe-s1-g150": {
+          "matches": 200,
+          "wins": 100,
+          "draws": 75,
+          "losses": 25,
+          "winRate": 0.5
+        },
+        "phase2-observe-s2-g150": {
+          "matches": 200,
+          "wins": 111,
+          "draws": 45,
+          "losses": 44,
+          "winRate": 0.555
+        },
+        "phase2-observe-s4-g150": {
+          "matches": 200,
+          "wins": 96,
+          "draws": 76,
+          "losses": 28,
+          "winRate": 0.48
+        },
+        "turret": {
+          "matches": 200,
+          "wins": 1,
+          "draws": 144,
+          "losses": 55,
+          "winRate": 0.005
+        },
+        "chaser": {
+          "matches": 200,
+          "wins": 96,
+          "draws": 14,
+          "losses": 90,
+          "winRate": 0.48
+        },
+        "random": {
+          "matches": 200,
+          "wins": 198,
+          "draws": 0,
+          "losses": 2,
+          "winRate": 0.99
+        }
+      }
+    },
+    {
+      "matches": 1200,
+      "wins": 470,
+      "draws": 724,
+      "losses": 6,
+      "winRate": 0.39166666666666666,
+      "scoreRate": 0.6933333333333334,
+      "kills": 254,
+      "killsPerMatch": 0.21166666666666667,
+      "deaths": 6,
+      "selfHits": 5,
+      "shotsFired": 869,
+      "hitsLanded": 254,
+      "hitRate": 0.29228998849252014,
+      "shotsPerMatch": 0.7241666666666666,
+      "hitsPerMatch": 0.21166666666666667,
+      "passiveTicks": 210337,
+      "passivePerMatch": 175.28083333333333,
+      "passiveRatio": 0.24114799732181347,
+      "orbitTicks": 0,
+      "orbitPerMatch": 0,
+      "orbitRatio": 0,
+      "avgLifetimeTicks": 726.86,
+      "avgLifetimeSec": 12.114333333333333,
+      "zeroKillWins": 216,
+      "zeroKillWinRate": 0.18,
+      "name": "turret",
+      "kind": "turret",
+      "fixed": true,
+      "elo": 1779,
+      "vs": {
+        "phase2-observe-s1-g150": {
+          "matches": 200,
+          "wins": 20,
+          "draws": 177,
+          "losses": 3,
+          "winRate": 0.1
+        },
+        "phase2-observe-s2-g150": {
+          "matches": 200,
+          "wins": 26,
+          "draws": 173,
+          "losses": 1,
+          "winRate": 0.13
+        },
+        "phase2-observe-s4-g150": {
+          "matches": 200,
+          "wins": 24,
+          "draws": 175,
+          "losses": 1,
+          "winRate": 0.12
+        },
+        "instinct": {
+          "matches": 200,
+          "wins": 55,
+          "draws": 144,
+          "losses": 1,
+          "winRate": 0.275
+        },
+        "chaser": {
+          "matches": 200,
+          "wins": 146,
+          "draws": 54,
+          "losses": 0,
+          "winRate": 0.73
+        },
+        "random": {
+          "matches": 200,
+          "wins": 199,
+          "draws": 1,
+          "losses": 0,
+          "winRate": 0.995
+        }
+      }
+    },
+    {
+      "matches": 1200,
+      "wins": 720,
+      "draws": 139,
+      "losses": 341,
+      "winRate": 0.6,
+      "scoreRate": 0.6579166666666667,
+      "kills": 497,
+      "killsPerMatch": 0.4141666666666667,
+      "deaths": 341,
+      "selfHits": 46,
+      "shotsFired": 1374,
+      "hitsLanded": 497,
+      "hitRate": 0.36171761280931586,
+      "shotsPerMatch": 1.145,
+      "hitsPerMatch": 0.4141666666666667,
+      "passiveTicks": 216,
+      "passivePerMatch": 0.18,
+      "passiveRatio": 0.0003436836201341321,
+      "orbitTicks": 788,
+      "orbitPerMatch": 0.6566666666666666,
+      "orbitRatio": 0.0012538087623411855,
+      "avgLifetimeTicks": 523.7375,
+      "avgLifetimeSec": 8.728958333333333,
+      "zeroKillWins": 241,
+      "zeroKillWinRate": 0.20083333333333334,
+      "name": "chaser",
+      "kind": "chaser",
+      "fixed": true,
+      "elo": 1457,
+      "vs": {
+        "phase2-observe-s1-g150": {
+          "matches": 200,
+          "wins": 137,
+          "draws": 25,
+          "losses": 38,
+          "winRate": 0.685
+        },
+        "phase2-observe-s2-g150": {
+          "matches": 200,
+          "wins": 149,
+          "draws": 16,
+          "losses": 35,
+          "winRate": 0.745
+        },
+        "phase2-observe-s4-g150": {
+          "matches": 200,
+          "wins": 147,
+          "draws": 30,
+          "losses": 23,
+          "winRate": 0.735
+        },
+        "instinct": {
+          "matches": 200,
+          "wins": 90,
+          "draws": 14,
+          "losses": 96,
+          "winRate": 0.45
+        },
+        "turret": {
+          "matches": 200,
+          "wins": 0,
+          "draws": 54,
+          "losses": 146,
+          "winRate": 0
+        },
+        "random": {
+          "matches": 200,
+          "wins": 197,
+          "draws": 0,
+          "losses": 3,
+          "winRate": 0.985
+        }
+      }
+    },
+    {
+      "matches": 1200,
+      "wins": 9,
+      "draws": 4,
+      "losses": 1187,
+      "winRate": 0.0075,
+      "scoreRate": 0.009166666666666667,
+      "kills": 7,
+      "killsPerMatch": 0.005833333333333334,
+      "deaths": 1187,
+      "selfHits": 1187,
+      "shotsFired": 4470,
+      "hitsLanded": 7,
+      "hitRate": 0.0015659955257270694,
+      "shotsPerMatch": 3.725,
+      "hitsPerMatch": 0.005833333333333334,
+      "passiveTicks": 4655,
+      "passivePerMatch": 3.879166666666667,
+      "passiveRatio": 0.03488982161594963,
+      "orbitTicks": 0,
+      "orbitPerMatch": 0,
+      "orbitRatio": 0,
+      "avgLifetimeTicks": 111.18333333333334,
+      "avgLifetimeSec": 1.8530555555555557,
+      "zeroKillWins": 2,
+      "zeroKillWinRate": 0.0016666666666666668,
+      "name": "random",
+      "kind": "random",
+      "fixed": true,
+      "elo": 739,
+      "vs": {
+        "phase2-observe-s1-g150": {
+          "matches": 200,
+          "wins": 0,
+          "draws": 1,
+          "losses": 199,
+          "winRate": 0
+        },
+        "phase2-observe-s2-g150": {
+          "matches": 200,
+          "wins": 3,
+          "draws": 1,
+          "losses": 196,
+          "winRate": 0.015
+        },
+        "phase2-observe-s4-g150": {
+          "matches": 200,
+          "wins": 1,
+          "draws": 1,
+          "losses": 198,
+          "winRate": 0.005
+        },
+        "instinct": {
+          "matches": 200,
+          "wins": 2,
+          "draws": 0,
+          "losses": 198,
+          "winRate": 0.01
+        },
+        "turret": {
+          "matches": 200,
+          "wins": 0,
+          "draws": 1,
+          "losses": 199,
+          "winRate": 0
+        },
+        "chaser": {
+          "matches": 200,
+          "wins": 3,
+          "draws": 0,
+          "losses": 197,
+          "winRate": 0.015
+        }
+      }
+    }
+  ],
+  "pairings": [
+    {
+      "a": "phase2-observe-s1-g150",
+      "b": "phase2-observe-s2-g150",
+      "matches": 200,
+      "winsA": 43,
+      "draws": 126,
+      "winsB": 31,
+      "eloA": 1514,
+      "eloB": 1486
+    },
+    {
+      "a": "phase2-observe-s1-g150",
+      "b": "phase2-observe-s4-g150",
+      "matches": 200,
+      "winsA": 35,
+      "draws": 127,
+      "winsB": 38,
+      "eloA": 1501,
+      "eloB": 1513
+    },
+    {
+      "a": "phase2-observe-s1-g150",
+      "b": "instinct",
+      "matches": 200,
+      "winsA": 25,
+      "draws": 75,
+      "winsB": 100,
+      "eloA": 1435,
+      "eloB": 1566
+    },
+    {
+      "a": "phase2-observe-s1-g150",
+      "b": "turret",
+      "matches": 200,
+      "winsA": 3,
+      "draws": 177,
+      "winsB": 20,
+      "eloA": 1460,
+      "eloB": 1475
+    },
+    {
+      "a": "phase2-observe-s1-g150",
+      "b": "chaser",
+      "matches": 200,
+      "winsA": 38,
+      "draws": 25,
+      "winsB": 137,
+      "eloA": 1397,
+      "eloB": 1563
+    },
+    {
+      "a": "phase2-observe-s1-g150",
+      "b": "random",
+      "matches": 200,
+      "winsA": 199,
+      "draws": 1,
+      "winsB": 0,
+      "eloA": 1812,
+      "eloB": 1084
+    },
+    {
+      "a": "phase2-observe-s2-g150",
+      "b": "phase2-observe-s4-g150",
+      "matches": 200,
+      "winsA": 39,
+      "draws": 133,
+      "winsB": 28,
+      "eloA": 1464,
+      "eloB": 1535
+    },
+    {
+      "a": "phase2-observe-s2-g150",
+      "b": "instinct",
+      "matches": 200,
+      "winsA": 44,
+      "draws": 45,
+      "winsB": 111,
+      "eloA": 1495,
+      "eloB": 1535
+    },
+    {
+      "a": "phase2-observe-s2-g150",
+      "b": "turret",
+      "matches": 200,
+      "winsA": 1,
+      "draws": 173,
+      "winsB": 26,
+      "eloA": 1452,
+      "eloB": 1518
+    },
+    {
+      "a": "phase2-observe-s2-g150",
+      "b": "chaser",
+      "matches": 200,
+      "winsA": 35,
+      "draws": 16,
+      "winsB": 149,
+      "eloA": 1372,
+      "eloB": 1643
+    },
+    {
+      "a": "phase2-observe-s2-g150",
+      "b": "random",
+      "matches": 200,
+      "winsA": 196,
+      "draws": 1,
+      "winsB": 3,
+      "eloA": 1548,
+      "eloB": 909
+    },
+    {
+      "a": "phase2-observe-s4-g150",
+      "b": "instinct",
+      "matches": 200,
+      "winsA": 28,
+      "draws": 76,
+      "winsB": 96,
+      "eloA": 1514,
+      "eloB": 1556
+    },
+    {
+      "a": "phase2-observe-s4-g150",
+      "b": "turret",
+      "matches": 200,
+      "winsA": 1,
+      "draws": 175,
+      "winsB": 24,
+      "eloA": 1501,
+      "eloB": 1531
+    },
+    {
+      "a": "phase2-observe-s4-g150",
+      "b": "chaser",
+      "matches": 200,
+      "winsA": 23,
+      "draws": 30,
+      "winsB": 147,
+      "eloA": 1497,
+      "eloB": 1647
+    },
+    {
+      "a": "phase2-observe-s4-g150",
+      "b": "random",
+      "matches": 200,
+      "winsA": 198,
+      "draws": 1,
+      "winsB": 1,
+      "eloA": 1578,
+      "eloB": 828
+    },
+    {
+      "a": "instinct",
+      "b": "turret",
+      "matches": 200,
+      "winsA": 1,
+      "draws": 144,
+      "winsB": 55,
+      "eloA": 1474,
+      "eloB": 1614
+    },
+    {
+      "a": "instinct",
+      "b": "chaser",
+      "matches": 200,
+      "winsA": 96,
+      "draws": 14,
+      "winsB": 90,
+      "eloA": 1566,
+      "eloB": 1555
+    },
+    {
+      "a": "instinct",
+      "b": "random",
+      "matches": 200,
+      "winsA": 198,
+      "draws": 0,
+      "winsB": 2,
+      "eloA": 1587,
+      "eloB": 807
+    },
+    {
+      "a": "turret",
+      "b": "chaser",
+      "matches": 200,
+      "winsA": 146,
+      "draws": 54,
+      "winsB": 0,
+      "eloA": 1771,
+      "eloB": 1398
+    },
+    {
+      "a": "turret",
+      "b": "random",
+      "matches": 200,
+      "winsA": 199,
+      "draws": 1,
+      "winsB": 0,
+      "eloA": 1779,
+      "eloB": 799
+    },
+    {
+      "a": "chaser",
+      "b": "random",
+      "matches": 200,
+      "winsA": 197,
+      "draws": 0,
+      "winsB": 3,
+      "eloA": 1457,
+      "eloB": 739
+    }
+  ],
+  "args": {
+    "brains": [
+      "reports/checkpoints/phase2-observe-s1/gen-150.json",
+      "reports/checkpoints/phase2-observe-s2/gen-150.json",
+      "reports/checkpoints/phase2-observe-s4/gen-150.json"
+    ],
+    "legacyFiles": [],
+    "legacyDir": "reports/legacy",
+    "noLegacy": true,
+    "matches": 200,
+    "seed": 20261227,
+    "hybridAssist": true,
+    "hybridMode": "observe"
+  },
+  "fixedOpponents": [
+    "instinct",
+    "turret",
+    "chaser",
+    "random"
+  ],
+  "elapsedSec": 32.81
+}

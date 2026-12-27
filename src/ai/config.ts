@@ -1,9 +1,9 @@
 /**
  * config.ts — Cờ tính năng & tham số cho các phase nâng cấp AI Tank.
  *
- * Mặc định sau Phase 1:
+ * Mặc định sau Phase 2:
  *  - PATCH_V2 = true  (tắt → quay lại hành vi legacy của Trainer)
- *  - HYBRID_ASSIST = false (Phase 2)
+ *  - HYBRID_ASSIST = false (Phase 2; bật + HYBRID_MODE = override|observe|both)
  *  - NET_V2 = false (Phase 3)
  *  - EPISODES = 5 khi PATCH_V2 bật, 3 khi tắt (hoặc override qua constructor/CLI)
  */
@@ -44,6 +44,19 @@ export const SHAPING_DODGE_BONUS = 8;
 export const SHAPING_DODGE_CAP = 48;
 export const SHAPING_SHOT_BONUS = 1.5;
 export const SHAPING_SHOT_CAP = 30;
+
+/* ───────────── Phase 2: HYBRID_ASSIST ───────────── */
+
+/** Số input quan sát khi bật lớp quan sát kỹ năng (33 gốc + 7 đặc trưng kỹ năng). */
+export const HYBRID_OBSERVE_INPUTS = 40;
+/** Ngưỡng danger của dodgeAdvice để lớp override áp lệnh né thay cho mạng. */
+export const HYBRID_DODGE_DANGER_MIN = 0.15;
+/** Ngưỡng fireSafety tối thiểu để được phép khai hỏa (dưới ngưỡng → chặn bắn). */
+export const HYBRID_FIRE_SAFETY_MIN = 0.35;
+/** Ngưỡng tự tin tối thiểu của leadAim để override cho phép bắn đón. */
+export const HYBRID_LEAD_CONFIDENCE_MIN = 0.6;
+/** Sai lệch góc tối đa (radian) giữa nòng và điểm đón để override cho phép bắn. */
+export const HYBRID_LEAD_ERROR_MAX = 0.09;
 
 /** Số episode mỗi thế hệ (PATCH_V2: 5; legacy: 3) — override hợp lệ 1..20. */
 export function resolveEpisodes(episodes: unknown, patchV2: boolean): number {

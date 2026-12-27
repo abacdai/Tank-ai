@@ -31,7 +31,21 @@ import {
   stepBullets,
   tryFire,
 } from '../game/engine.ts';
-import { DECISION_TICKS, NeuralNet, SIZES, decide, instinctBrain, loadBest, observe, saveBest } from './brain.js';
+import {
+  BASE_INPUTS,
+  DECISION_TICKS,
+  HYBRID_INPUTS,
+  NeuralNet,
+  adaptBrainToSizes,
+  createHybridSkills,
+  decide,
+  instinctBrain,
+  loadBest,
+  observe,
+  resolveHybrid,
+  resolveNetSizes,
+  saveBest,
+} from './brain.js';
 import {
   COMBAT_ALIVE_COST,
   COMBAT_SCENARIO_POOL,
@@ -948,7 +962,7 @@ function bulletAimedAtTank(maze, b, tank) {
 }
 
 /** Đấu 1v1 ngắn dùng trong giải đấu vòng tròn để validate champion. */
-function playDuel(brainA, brainB, inputsA, inputsB) {
+function playDuel(brainA, brainB, inputsA, inputsB, skillsA, skillsB, hybrid) {
   const maze = generateMaze();
   const spawns = pickSpawnPositions(maze, 2);
   const tankA = createTank('a', spawns[0].x, spawns[0].y, spawns[0].angle, { color: 'crimson' });
@@ -959,11 +973,19 @@ function playDuel(brainA, brainB, inputsA, inputsB) {
   let ctlB = { throttle: 0, turn: 0, fire: false };
   let prevA = 0;
   let prevB = 0;
+  const ctxA = hybrid?.override
+    ? { hybridAssist: true, hybridMode: hybrid.mode, skills: skillsA }
+    : null;
+  const ctxB = hybrid?.override
+    ? { hybridAssist: true, hybridMode: hybrid.mode, skills: skillsB }
+    : null;
 
   for (let t = 0; t < TOURNAMENT_TICKS && tankA.alive && tankB.alive; t += 1) {
     if (t % DECISION_TICKS === 0) {
-      ctlA = decide(brainA, observe(maze, tankA, duel, bullets, inputsA), prevA);
-      ctlB = decide(brainB, observe(maze, tankB, duel, bullets, inputsB), prevB);
+      observe(maze, tankA, duel, bullets, inputsA, skillsA);
+      observe(maze, tankB, duel, bullets, inputsB, skillsB);
+      ctlA = decide(brainA, inputsA, prevA, ctxA);
+      ctlB = decide(brainB, inputsB, prevB, ctxB);
       prevA = ctlA.throttle;
       prevB = ctlB.throttle;
     }
@@ -983,16 +1005,24 @@ function playDuel(brainA, brainB, inputsA, inputsB) {
 }
 
 /** Giải đấu vòng tròn giữa Top ứng viên + champion hiện tại (mỗi cặp 2 trận đổi bên). */
-export function validateTournament(candidates) {
-  const inputsA = new Float32Array(SIZES[0]);
-  const inputsB = new Float32Array(SIZES[0]);
+export function validateTournament(candidates, options = {}) {
+  const hybrid = resolveHybrid(Boolean(options.hybridAssist), options.hybridMode);
+  let maxInput = Math.max(BASE_INPUTS, Number(options.netSizes?.[0]) || 0);
+  for (const b of candidates) {
+    const n = b?.sizes?.[0];
+    if (Number.isFinite(n) && n > maxInput) maxInput = n;
+  }
+  const inputsA = new Float32Array(maxInput);
+  const inputsB = new Float32Array(maxInput);
+  const skillsA = hybrid.override ? createHybridSkills() : null;
+  const skillsB = hybrid.override ? createHybridSkills() : null;
   const n = candidates.length;
   const wins = new Float64Array(n);
   const headToHead = Array.from({ length: n }, () => new Int32Array(n));
 
   for (let i = 0; i < n; i += 1) {
     for (let j = i + 1; j < n; j += 1) {
-      const r1 = playDuel(candidates[i], candidates[j], inputsA, inputsB);
+      const r1 = playDuel(candidates[i], candidates[j], inputsA, inputsB, skillsA, skillsB, hybrid);
       if (r1 > 0) {
         wins[i] += 1;
         headToHead[i][j] += 1;
@@ -1002,7 +1032,7 @@ export function validateTournament(candidates) {
         headToHead[j][i] += 1;
         headToHead[i][j] -= 1;
       }
-      const r2 = playDuel(candidates[j], candidates[i], inputsA, inputsB);
+      const r2 = playDuel(candidates[j], candidates[i], inputsA, inputsB, skillsA, skillsB, hybrid);
       if (r2 > 0) {
         wins[j] += 1;
         headToHead[j][i] += 1;
@@ -1087,12 +1117,15 @@ export class Trainer {
     this.onSave = onSave;
     this.fps = 0;
     this.history = [];
-    this.inputs = new Float32Array(SIZES[0]);
     this.patchV2 = Boolean(patchV2);
     this.episodes = resolveEpisodes(episodes, this.patchV2);
     this.hybridAssist = Boolean(hybridAssist);
     this.hybridMode = String(hybridMode || DEFAULT_HYBRID_MODE).toLowerCase();
     this.netV2 = Boolean(netV2);
+    this.hybrid = resolveHybrid(this.hybridAssist, this.hybridMode);
+    this.netSizes = resolveNetSizes({ hybridAssist: this.hybridAssist, hybridMode: this.hybridMode, netV2: this.netV2 });
+    this.inputs = new Float32Array(this.netSizes[0]);
+    this.skills = createHybridSkills();
     this.hardInstinct = null;
     this.hof = [];
     this.initialBrain = initialBrain;
@@ -1150,10 +1183,21 @@ export class Trainer {
       }
     }
 
+    if (savedBrain) {
+      try {
+        savedBrain = adaptBrainToSizes(savedBrain, this.netSizes, 'saved');
+      } catch (err) {
+        console.warn(`[trainer] Bỏ qua bộ não đã lưu: ${err instanceof Error ? err.message : String(err)}`);
+        savedBrain = null;
+        savedGen = 0;
+        savedLevel = 0;
+      }
+    }
+
     this.generation = savedGen ? savedGen + 1 : 1;
     this.level = savedBrain ? savedLevel : 0;
     this.champion = savedBrain ? savedBrain.clone() : null;
-    if (!savedBrain && instinct) this.champion = instinctBrain();
+    if (!savedBrain && instinct) this.champion = instinctBrain(this.netSizes);
     this.hof = [];
     this.rememberChampion();
     this.lastBest = 0;
@@ -1183,10 +1227,10 @@ export class Trainer {
         brains.push(savedBrain.cloneMutated(0.45, 0.1));
       }
     } else if (instinct) {
-      brains.push(instinctBrain());
-      while (brains.length < 16) brains.push(instinctBrain().cloneMutated(1, 0.15));
+      brains.push(instinctBrain(this.netSizes));
+      while (brains.length < 16) brains.push(instinctBrain(this.netSizes).cloneMutated(1, 0.15));
     }
-    while (brains.length < this.popSize) brains.push(new NeuralNet());
+    while (brains.length < this.popSize) brains.push(new NeuralNet(null, this.netSizes));
     this.startGeneration(brains);
   }
 
@@ -1195,7 +1239,13 @@ export class Trainer {
     const c = this.champion;
     if (!c) return;
     const last = this.hof[this.hof.length - 1];
-    if (last && last.weights.length === c.weights.length) {
+    const cSizes = c.sizes;
+    const sameArch =
+      last &&
+      Array.isArray(last.sizes) &&
+      last.sizes.length === cSizes.length &&
+      last.sizes.every((v, i) => v === cSizes[i]);
+    if (last && sameArch && last.weights.length === c.weights.length) {
       let same = true;
       for (let i = 0; i < c.weights.length; i += 1) {
         if (last.weights[i] !== c.weights[i]) {
@@ -1210,7 +1260,7 @@ export class Trainer {
   }
 
   getHardInstinctBrain() {
-    if (!this.hardInstinct) this.hardInstinct = instinctBrain();
+    if (!this.hardInstinct) this.hardInstinct = instinctBrain(this.netSizes);
     return this.hardInstinct;
   }
 
@@ -1234,17 +1284,19 @@ export class Trainer {
     return this.prepareAgent(makeAgent(id, brain, isFiller));
   }
 
-  /** Nhập bộ não từ JSON: đưa vào quần thể và vào thẳng chiến trường. */
+  /** Nhập bộ não từ JSON: chuyển về kiến trúc hiện tại (33↔40 input) rồi đưa vào quần thể. */
   inject(brain) {
-    this.champion = brain.clone();
+    const adapted = adaptBrainToSizes(brain, this.netSizes, 'inject');
+    this.champion = adapted.clone();
     this.rememberChampion();
     this.level = 2;
     const brains = this.agents.map((a) => a.brain);
-    brains[0] = brain.clone();
+    brains[0] = adapted.clone();
     for (let i = 1; i < Math.floor(brains.length / 2); i += 1) {
-      brains[i] = brain.cloneMutated(0.2, 0.22);
+      brains[i] = adapted.cloneMutated(0.2, 0.22);
     }
     this.startGeneration(brains);
+    return adapted;
   }
 
   startGeneration(brains) {
@@ -1672,7 +1724,23 @@ export class Trainer {
 
   /** Cập nhật chống spam W/S (lớp 2) và ra quyết định cho agent. */
   updateDecision(agent, maze, tanks, bullets) {
-    const nextCtl = decide(agent.brain, observe(maze, agent.tank, tanks, bullets, this.inputs), agent.prevThrottle);
+    // Phase 2: hybrid chỉ can thiệp/tiết ra 7 đặc trưng kỹ năng ở giai đoạn Chiến trường (level 2).
+    // Cơ bản/Tìm đường giữ feature 33..39 = 0 và không override để không phá huấn luyện ngắm/đi đường.
+    const combat = this.level === 2;
+    const needSkills = combat && (this.netSizes[0] >= HYBRID_INPUTS || this.hybrid.override);
+    observe(
+      maze,
+      agent.tank,
+      tanks,
+      bullets,
+      this.inputs,
+      needSkills ? this.skills : null,
+      needSkills ? null : { skipSkills: true }
+    );
+    const ctx = this.hybrid.override && combat
+      ? { hybridAssist: true, hybridMode: this.hybrid.mode, skills: this.skills }
+      : null;
+    const nextCtl = decide(agent.brain, this.inputs, agent.prevThrottle, ctx);
     const prev = agent.prevThrottle;
     const curr = nextCtl.throttle;
     if (this.level !== 0 && ((prev > 0 && curr < 0) || (prev < 0 && curr > 0))) {
@@ -2348,7 +2416,11 @@ export class Trainer {
         champIdx = contenders.length;
         contenders.push(this.champion);
       }
-      const res = validateTournament(contenders);
+      const res = validateTournament(contenders, {
+        hybridAssist: this.hybridAssist,
+        hybridMode: this.hybridMode,
+        netSizes: this.netSizes,
+      });
       if (res.winnerIdx !== champIdx && res.wins[res.winnerIdx] > res.wins[champIdx]) {
         this.champion = contenders[res.winnerIdx].clone();
         console.log(
@@ -2461,7 +2533,7 @@ export class Trainer {
     }
 
     // 5. Cá thể mới ngẫu nhiên duy trì đa dạng gen
-    while (next.length < this.popSize) next.push(new NeuralNet());
+    while (next.length < this.popSize) next.push(new NeuralNet(null, this.netSizes));
 
     const pairSummary = Object.entries(pairCounts)
       .map(([k, v]) => `${k}: ${v}`)

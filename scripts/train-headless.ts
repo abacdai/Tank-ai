@@ -314,7 +314,11 @@ function main() {
       if (cfg.evalEvery > 0 && (isEvalTick || isFinalTick) && fp !== lastEvalFp) {
         const evalStarted = Date.now();
         const result = evaluateVersus(
-          neuralContestant('champion', champion, { fixed: false }),
+          neuralContestant('champion', champion, {
+            fixed: false,
+            hybridAssist: trainer.hybridAssist,
+            hybridMode: trainer.hybridMode,
+          }),
           instinctOpponent,
           { matches: cfg.evalMatches, seed: cfg.evalSeed }
         );
